@@ -38,7 +38,7 @@
 ## 工作原理
 
 <p align="center">
-  <img src="assets/pipeline.svg" alt="流程：枚举固定卷 → 目录级扫描 → 规则匹配与归属 → 对照允许类型矩阵 → 生成整理方案 → 导出报告" width="640">
+  <img src="assets/flow.svg" alt="流程：枚举固定卷 → 目录级扫描 → 规则匹配与归属 → 对照允许类型矩阵 → 生成整理方案 → 导出报告" width="640">
 </p>
 
 ## 快速开始
