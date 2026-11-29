@@ -37,14 +37,9 @@
 
 ## 工作原理
 
-```mermaid
-flowchart LR
-    A["枚举固定 NTFS 卷"] --> B["目录级扫描"]
-    B --> C["规则匹配：归属与内容类型"]
-    C --> D["对照允许类型矩阵"]
-    D --> E["生成整理方案"]
-    E --> F["导出 Markdown / JSON"]
-```
+<p align="center">
+  <img src="assets/pipeline.svg" alt="流程：枚举固定卷 → 目录级扫描 → 规则匹配与归属 → 对照允许类型矩阵 → 生成整理方案 → 导出报告" width="1000">
+</p>
 
 ## 快速开始
 
