@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <Company>SdzDiskHelm</Company>
+    <Product>Sdz Disk Helm</Product>
+  </PropertyGroup>
+</Project>

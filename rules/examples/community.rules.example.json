@@ -1,0 +1,38 @@
+{
+  "id": "community.example.notes",
+  "name": "社区规则包示例",
+  "version": "0.1.0",
+  "license": "CC0-1.0",
+  "source": "Community",
+  "description": "示例：展示规则包结构；规则包只能声明匹配、分类、路由，不能包含任何脚本或可执行文件。",
+  "verifiedAt": "2026-11-29T00:00:00+08:00",
+  "rules": [
+    {
+      "id": "app.obsidian",
+      "applicationId": "obsidian.md",
+      "applicationName": "Obsidian 笔记库",
+      "aliases": ["Obsidian"],
+      "match": {
+        "pathPatterns": ["%APPDATA%\\obsidian"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "笔记与插件配置",
+        "regenerable": false,
+        "sensitivity": "High",
+        "migratable": false
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "由应用自身管理"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    }
+  ]
+}

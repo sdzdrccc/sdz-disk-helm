@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>SdzDiskHelm</AssemblyName>
+    <RootNamespace>SdzDiskHelm.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SdzDiskHelm.Core\SdzDiskHelm.Core.csproj" />
+    <ProjectReference Include="..\SdzDiskHelm.Windows\SdzDiskHelm.Windows.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\rules\schema\rulepack.schema.json" Link="rules\schema\rulepack.schema.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\rules\examples\community.rules.example.json" Link="rules\examples\community.rules.example.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

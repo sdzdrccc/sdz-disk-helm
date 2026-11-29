@@ -1,0 +1,578 @@
+﻿using System.Text;
+using System.Text.Json;
+using SdzDiskHelm.Core.Export;
+using SdzDiskHelm.Core.Model;
+using SdzDiskHelm.Core.Planning;
+using SdzDiskHelm.Core.Rules;
+using SdzDiskHelm.Windows.Init;
+using SdzDiskHelm.Windows.Scanning;
+using SdzDiskHelm.Windows.Storage;
+using SdzDiskHelm.Windows.Volumes;
+
+var tests = new List<(string Name, Action Body)>
+{
+    ("卷资格：仅固定 NTFS 卷纳入", VolumeEligibility),
+    ("内置规则包通过校验", BuiltinPackValid),
+    ("规则包校验：危险内容整包拒绝", ValidatorRejectsDanger),
+    ("规则匹配：路径与优先级", MatcherPriorities),
+    ("置信度：多强证据与单证据", ConfidenceRules),
+    ("规范对照：系统盘与允许类型", SpecEvaluation),
+    ("规划器：缓存与用户数据迁移建议", PlannerMigrate),
+    ("规划器：未知与不稳定状态不迁移", PlannerManual),
+    ("导出：Markdown 七问与 JSON 结构", Exports),
+    ("扫描器：大小统计与 Junction 跳过", ScannerBasics),
+    ("初始化：只创建空目录", InitializerSafety),
+    ("规范存储：默认值与往返保存", SpecStoreRoundTrip),
+};
+
+var failed = 0;
+foreach (var (name, body) in tests)
+{
+    try
+    {
+        body();
+        Console.WriteLine($"[PASS] {name}");
+    }
+    catch (Exception ex)
+    {
+        failed++;
+        Console.WriteLine($"[FAIL] {name}");
+        Console.WriteLine("       " + ex.Message.Replace("\n", "\n       "));
+    }
+}
+
+Console.WriteLine();
+Console.WriteLine($"{tests.Count - failed}/{tests.Count} 通过");
+return failed == 0 ? 0 : 1;
+
+// ---------------------------------------------------------------- tests
+
+static void VolumeEligibility()
+{
+    Check.True(VolumeRules.IsEligible(DriveType.Fixed, "NTFS", true));
+    Check.True(VolumeRules.IsEligible(DriveType.Fixed, "ntfs", true));
+    Check.False(VolumeRules.IsEligible(DriveType.Network, "NTFS", true));
+    Check.False(VolumeRules.IsEligible(DriveType.Removable, "NTFS", true));
+    Check.False(VolumeRules.IsEligible(DriveType.Fixed, "exFAT", true));
+    Check.False(VolumeRules.IsEligible(DriveType.Fixed, "NTFS", false));
+}
+
+static void BuiltinPackValid()
+{
+    var pack = BuiltInRulePack.Load();
+    var result = RulePackValidator.Validate(pack);
+    Check.True(result.IsValid, result.ErrorText);
+    Check.True(pack.Rules.Count >= 10);
+}
+
+static void ValidatorRejectsDanger()
+{
+    var pack = new RulePack
+    {
+        Id = "test.bad",
+        Name = "bad",
+        Version = "1.0.0",
+        License = "WTFPL",
+        Rules =
+        {
+            new PathRule
+            {
+                Id = "x",
+                ApplicationId = "x",
+                ApplicationName = "x",
+                Match = new MatchSpec { PathPatterns = { @"C:\Windows\tool.exe" } },
+            },
+            new PathRule
+            {
+                Id = "x",
+                ApplicationId = "x",
+                ApplicationName = "x",
+                Match = new MatchSpec { PathPatterns = { @"%USERPROFILE%\..\evil" } },
+            },
+        },
+    };
+
+    var result = RulePackValidator.Validate(pack);
+    Check.False(result.IsValid);
+    Check.True(result.Errors.Any(e => e.Contains("许可证")));
+    Check.True(result.Errors.Any(e => e.Contains("盘符")));
+    Check.True(result.Errors.Any(e => e.Contains("exe", StringComparison.OrdinalIgnoreCase)));
+    Check.True(result.Errors.Any(e => e.Contains("重复")));
+    Check.True(result.Errors.Any(e => e.Contains("..")));
+}
+
+static void MatcherPriorities()
+{
+    var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["USERPROFILE"] = @"C:\Users\T",
+        ["LOCALAPPDATA"] = @"C:\Users\T\AppData\Local",
+        ["APPDATA"] = @"C:\Users\T\AppData\Roaming",
+    };
+
+    var builtin = new RulePack
+    {
+        Id = "b",
+        Name = "b",
+        Version = "1.0.0",
+        License = "MIT",
+        Source = RuleSource.Builtin,
+        Rules =
+        {
+            new PathRule
+            {
+                Id = "parent",
+                ApplicationId = "tencent",
+                ApplicationName = "Tencent 全家桶",
+                Match = new MatchSpec { PathPatterns = { @"%LOCALAPPDATA%\Tencent" } },
+                Classification = new Classification { ContentType = ContentType.UserData },
+            },
+            new PathRule
+            {
+                Id = "child",
+                ApplicationId = "qqbrowser",
+                ApplicationName = "QQ 浏览器",
+                Match = new MatchSpec { PathPatterns = { @"%LOCALAPPDATA%\Tencent\QQBrowser" } },
+                Classification = new Classification { ContentType = ContentType.Cache },
+            },
+            new PathRule
+            {
+                Id = "wechat",
+                ApplicationId = "wechat",
+                ApplicationName = "微信",
+                Match = new MatchSpec
+                {
+                    PathPatterns = { @"%USERPROFILE%\xwechat_files" },
+                    DirectorySignatures = { "all_users" },
+                },
+                Classification = new Classification { ContentType = ContentType.UserData },
+            },
+        },
+    };
+
+    var community = new RulePack
+    {
+        Id = "c",
+        Name = "c",
+        Version = "1.0.0",
+        License = "MIT",
+        Source = RuleSource.Community,
+        Rules =
+        {
+            new PathRule
+            {
+                Id = "comm",
+                ApplicationId = "qqbrowser.comm",
+                ApplicationName = "QQ 浏览器（社区）",
+                Match = new MatchSpec { PathPatterns = { @"%LOCALAPPDATA%\Tencent\QQBrowser" } },
+                Classification = new Classification { ContentType = ContentType.Application },
+            },
+        },
+    };
+
+    var matcher = new RuleMatcher(
+        new[] { builtin, community },
+        variables,
+        Array.Empty<ApplicationInfo>(),
+        Array.Empty<PathOverride>());
+
+    var parentObs = Obs(@"C:\Users\T\AppData\Local\Tencent");
+    Check.Equal("parent", matcher.Match(parentObs)?.Rule?.Id);
+
+    var childObs = Obs(@"C:\Users\T\AppData\Local\Tencent\QQBrowser");
+    var childMatch = matcher.Match(childObs);
+    Check.Equal("comm", childMatch?.Rule?.Id);
+    Check.Equal(RuleSource.Community, childMatch!.Source);
+
+    var wechatObs = Obs(@"C:\Users\T\xwechat_files", "all_users");
+    var wechatMatch = matcher.Match(wechatObs);
+    Check.Equal("wechat", wechatMatch?.Rule?.Id);
+    Check.Equal(ContentType.UserData, wechatMatch!.ContentType);
+
+    var overrideObs = Obs(@"C:\Users\T\Projects\demo");
+    var overrideMatcher = new RuleMatcher(
+        new[] { builtin },
+        variables,
+        Array.Empty<ApplicationInfo>(),
+        new[]
+        {
+            new PathOverride
+            {
+                Path = @"C:\Users\T\Projects\demo",
+                ApplicationId = "demo",
+                ApplicationName = "自定项目",
+                ContentType = ContentType.Project,
+            },
+        });
+    var overrideMatch = overrideMatcher.Match(overrideObs);
+    Check.Equal(RuleSource.User, overrideMatch!.Source);
+    Check.Equal(Confidence.Confirmed, overrideMatch.Confidence);
+}
+
+static void ConfidenceRules()
+{
+    var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["USERPROFILE"] = @"C:\Users\T",
+        ["LOCALAPPDATA"] = @"C:\Users\T\AppData\Local",
+    };
+
+    var pack = new RulePack
+    {
+        Id = "p",
+        Name = "p",
+        Version = "1.0.0",
+        License = "MIT",
+        Source = RuleSource.Builtin,
+        Rules =
+        {
+            new PathRule
+            {
+                Id = "strong.sig",
+                ApplicationId = "a",
+                ApplicationName = "A",
+                Match = new MatchSpec
+                {
+                    PathPatterns = { @"%USERPROFILE%\Documents\WeChat Files" },
+                    DirectorySignatures = { "All Users" },
+                },
+                Classification = new Classification { ContentType = ContentType.UserData },
+            },
+            new PathRule
+            {
+                Id = "weak",
+                ApplicationId = "b",
+                ApplicationName = "B",
+                Match = new MatchSpec { PathPatterns = { @"%USERPROFILE%\Desktop" } },
+                Classification = new Classification { ContentType = ContentType.UserData },
+            },
+            new PathRule
+            {
+                Id = "strong",
+                ApplicationId = "c",
+                ApplicationName = "C",
+                Match = new MatchSpec { PathPatterns = { @"%LOCALAPPDATA%\UnrealEngine" } },
+                Classification = new Classification { ContentType = ContentType.Cache },
+            },
+        },
+    };
+
+    var matcher = new RuleMatcher(
+        new[] { pack },
+        variables,
+        Array.Empty<ApplicationInfo>(),
+        Array.Empty<PathOverride>());
+
+    var strongWithSig = matcher.Match(Obs(@"C:\Users\T\Documents\WeChat Files", "All Users"));
+    Check.Equal(Confidence.Confirmed, strongWithSig!.Confidence);
+
+    var weakOnly = matcher.Match(Obs(@"C:\Users\T\Desktop"));
+    Check.Equal(Confidence.Probable, weakOnly!.Confidence);
+
+    var singleStrong = matcher.Match(Obs(@"C:\Users\T\AppData\Local\UnrealEngine"));
+    Check.Equal(Confidence.Probable, singleStrong!.Confidence);
+}
+
+static void SpecEvaluation()
+{
+    var volumes = SampleVolumes();
+    var spec = TestSpec(volumes);
+    var system = volumes.First(v => v.DriveLetter == 'C');
+    var data = volumes.First(v => v.DriveLetter == 'D');
+
+    var cache = Obs(@"C:\Users\T\AppData\Local\Temp");
+    cache.VolumeId = system.Id;
+    cache.ContentType = ContentType.Cache;
+    cache.Confidence = Confidence.Probable;
+
+    Check.False(SpecEvaluator.IsCompliant(cache, system, out var reason));
+    Check.True(reason.Contains("系统盘"));
+
+    cache.VolumeId = data.Id;
+    Check.True(SpecEvaluator.IsCompliant(cache, data, out _));
+
+    var unknown = Obs(@"C:\Users\T\Unknown");
+    Check.False(SpecEvaluator.IsCompliant(unknown, system, out _));
+}
+
+static void PlannerMigrate()
+{
+    var volumes = SampleVolumes();
+    var spec = TestSpec(volumes);
+    var generator = new PlanGenerator();
+
+    var cache = ObsSized(@"C:\Users\T\AppData\Local\UnrealEngine", 2L * 1024 * 1024 * 1024);
+    cache.VolumeId = "vol-c";
+    cache.ContentType = ContentType.Cache;
+    cache.Confidence = Confidence.Probable;
+    cache.Regenerable = true;
+
+    var userData = ObsSized(@"C:\Users\T\xwechat_files", 3L * 1024 * 1024 * 1024, "all_users");
+    userData.VolumeId = "vol-c";
+    userData.ContentType = ContentType.UserData;
+    userData.Confidence = Confidence.Confirmed;
+    userData.Sensitivity = Sensitivity.High;
+    userData.AppName = "微信（新版）";
+
+    var result = generator.Generate(new[] { cache, userData }, volumes, spec, Array.Empty<RulePack>());
+    var cacheItem = result.Items.First(i => i.Observation == cache);
+    var dataItem = result.Items.First(i => i.Observation == userData);
+
+    Check.Equal(PlanAction.Migrate, cacheItem.Action);
+    Check.Equal('D', cacheItem.TargetDriveLetter);
+    Check.Equal(RiskLevel.Low, cacheItem.Risk);
+    Check.True(cacheItem.TargetPath!.StartsWith(@"D:\", StringComparison.Ordinal));
+
+    Check.Equal(PlanAction.Migrate, dataItem.Action);
+    Check.Equal('E', dataItem.TargetDriveLetter);
+    Check.Equal(RiskLevel.High, dataItem.Risk);
+    Check.True(dataItem.PreconditionsText.Contains("备份"));
+}
+
+static void PlannerManual()
+{
+    var volumes = SampleVolumes();
+    var spec = TestSpec(volumes);
+    var generator = new PlanGenerator();
+
+    var unknown = ObsSized(@"C:\Users\T\Mystery", 100);
+    unknown.VolumeId = "vol-c";
+    var busy = ObsSized(@"C:\Users\T\Busy", 100);
+    busy.VolumeId = "vol-c";
+    busy.ContentType = ContentType.Cache;
+    busy.Confidence = Confidence.Probable;
+    busy.ScanState = ScanState.Busy;
+
+    var result = generator.Generate(new[] { unknown, busy }, volumes, spec, Array.Empty<RulePack>());
+    Check.Equal(PlanAction.ManualReview, result.Items[0].Action);
+    Check.True(result.Items[0].WhyNotCompliant.Contains("未识别"));
+    Check.Equal(PlanAction.ManualReview, result.Items[1].Action);
+    Check.True(result.Items[1].WhyNotCompliant.Contains("占用"));
+}
+
+static void Exports()
+{
+    var volumes = SampleVolumes();
+    var spec = TestSpec(volumes);
+    var generator = new PlanGenerator();
+
+    var cache = ObsSized(@"C:\Users\T\AppData\Local\Temp", 1024);
+    cache.VolumeId = "vol-c";
+    cache.ContentType = ContentType.Cache;
+    cache.Confidence = Confidence.Probable;
+    cache.Regenerable = true;
+
+    var result = generator.Generate(new[] { cache }, volumes, spec, Array.Empty<RulePack>());
+    var report = new PlanReport
+    {
+        Specification = spec,
+        Volumes = volumes,
+        Items = result.Items,
+        Scan = new ScanMeta
+        {
+            StartedAt = DateTimeOffset.Now,
+            FinishedAt = DateTimeOffset.Now,
+            CandidatesTotal = 1,
+            CandidatesCompleted = 1,
+        },
+    };
+
+    var markdown = MarkdownExporter.Export(report);
+    Check.True(markdown.Contains("这是什么"));
+    Check.True(markdown.Contains("为什么不符合规范"));
+    Check.True(markdown.Contains("失败后恢复"));
+    Check.True(markdown.Contains("扫描完整性：完整"));
+
+    var json = JsonExporter.Export(report);
+    using var doc = JsonDocument.Parse(json);
+    Check.Equal(1, doc.RootElement.GetProperty("items").GetArrayLength());
+    Check.Equal("Migrate", doc.RootElement.GetProperty("items")[0].GetProperty("action").GetString());
+}
+
+static void ScannerBasics()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-scan-" + Guid.NewGuid().ToString("N"));
+    var outside = Path.Combine(Path.GetTempPath(), "sdz-scan-out-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    Directory.CreateDirectory(Path.Combine(root, "sub"));
+    Directory.CreateDirectory(Path.Combine(root, "sub", "deep"));
+    Directory.CreateDirectory(outside);
+
+    File.WriteAllBytes(Path.Combine(root, "a.txt"), new byte[100]);
+    File.WriteAllBytes(Path.Combine(root, "sub", "b.bin"), new byte[200]);
+    File.WriteAllBytes(Path.Combine(root, "sub", "deep", "c.bin"), new byte[300]);
+    File.WriteAllBytes(Path.Combine(outside, "big.bin"), new byte[5000]);
+
+    var junction = Path.Combine(root, "link");
+    var created = TryCreateJunction(junction, outside);
+
+    try
+    {
+        var before = CountFiles(root);
+        var scanner = new DirectoryScanner();
+        var result = scanner.Scan(
+            new[] { new ScanCandidate { Path = root, VolumeId = "test" } },
+            null,
+            CancellationToken.None);
+
+        var obs = result.Observations.Single();
+        Check.Equal(600L, obs.SizeBytes);
+        Check.Equal(3, obs.FileCount);
+        Check.Equal(2, obs.DirectoryCount);
+        if (created)
+        {
+            Check.Equal(1, obs.SkippedLinks);
+            Check.False(result.Meta.IsComplete);
+        }
+
+        Check.Equal(before, CountFiles(root));
+    }
+    finally
+    {
+        if (created && Directory.Exists(junction))
+        {
+            Directory.Delete(junction);
+        }
+
+        Directory.Delete(root, recursive: true);
+        Directory.Delete(outside, recursive: true);
+    }
+}
+
+static void InitializerSafety()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-init-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+
+    try
+    {
+        Directory.CreateDirectory(Path.Combine(root, "EmptyExisting"));
+        Directory.CreateDirectory(Path.Combine(root, "NonEmpty"));
+        File.WriteAllText(Path.Combine(root, "NonEmpty", "x.txt"), "x");
+
+        var initializer = new DirectoryInitializer();
+        var report = initializer.CreateUnder(root, new[] { "NewRoot", "EmptyExisting", "NonEmpty", "..", "bad/name" });
+
+        Check.Equal(1, report.CreatedCount);
+        Check.Equal(1, report.SkippedCount);
+        Check.True(report.Entries.Any(e => e.Status == InitStatus.RefusedNonEmpty));
+        Check.Equal(2, report.Entries.Count(e => e.Status == InitStatus.RefusedInvalid));
+        Check.True(Directory.Exists(Path.Combine(root, "NewRoot")));
+        Check.True(File.Exists(Path.Combine(root, "NonEmpty", "x.txt")));
+    }
+    finally
+    {
+        Directory.Delete(root, recursive: true);
+    }
+}
+
+static void SpecStoreRoundTrip()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "sdz-spec-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    var volumes = SampleVolumes();
+
+    try
+    {
+        var store = new SpecStore(dir);
+        var spec = store.LoadOrCreate(volumes);
+        Check.Equal(3, spec.Volumes.Count);
+        Check.True(volumes.First(v => v.DriveLetter == 'C').AllowedTypes.SetEquals(new[] { ContentType.System }));
+
+        var dPolicy = spec.PolicyFor(volumes.First(v => v.DriveLetter == 'D').Id)!;
+        dPolicy.AllowedTypes = new List<ContentType> { ContentType.Cache };
+        store.Save(spec);
+
+        var reloaded = store.LoadOrCreate(SampleVolumes());
+        var d = reloaded.Volumes.First(v => v.DriveLetter == "D");
+        Check.Equal(1, d.AllowedTypes.Count);
+        Check.Equal(ContentType.Cache, d.AllowedTypes[0]);
+    }
+    finally
+    {
+        Directory.Delete(dir, recursive: true);
+    }
+}
+
+// ---------------------------------------------------------------- helpers
+
+static DirectoryObservation Obs(string path, params string[] childNames)
+{
+    var obs = new DirectoryObservation { Path = path };
+    obs.ChildNames.AddRange(childNames);
+    return obs;
+}
+
+static DirectoryObservation ObsSized(string path, long size, params string[] childNames)
+{
+    var obs = new DirectoryObservation { Path = path, SizeBytes = size };
+    obs.ChildNames.AddRange(childNames);
+    return obs;
+}
+
+static List<VolumeRecord> SampleVolumes() => new()
+{
+    new VolumeRecord { Id = "vol-c", DriveLetter = 'C', FileSystem = "NTFS", TotalBytes = 300L << 30, FreeBytes = 80L << 30, IsSystem = true },
+    new VolumeRecord { Id = "vol-d", DriveLetter = 'D', FileSystem = "NTFS", TotalBytes = 650L << 30, FreeBytes = 300L << 30 },
+    new VolumeRecord { Id = "vol-e", DriveLetter = 'E', FileSystem = "NTFS", TotalBytes = 900L << 30, FreeBytes = 400L << 30 },
+};
+
+static DiskSpecification TestSpec(IReadOnlyList<VolumeRecord> volumes)
+{
+    var spec = SpecStore.CreateDefault(volumes);
+    SpecStore.Apply(spec, volumes);
+    return spec;
+}
+
+static int CountFiles(string root) =>
+    Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Count();
+
+static bool TryCreateJunction(string link, string target)
+{
+    try
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c mklink /J \"{link}\" \"{target}\"",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        process.WaitForExit(10000);
+        return process.ExitCode == 0 && Directory.Exists(link);
+    }
+    catch
+    {
+        return false;
+    }
+}
+
+internal static class Check
+{
+    public static void True(bool value, string message = "期望为 true")
+    {
+        if (!value)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    public static void False(bool value, string message = "期望为 false")
+    {
+        if (value)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    public static void Equal<T>(T expected, T actual)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+        {
+            throw new InvalidOperationException($"期望 {expected}，实际 {actual}");
+        }
+    }
+}

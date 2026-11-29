@@ -1,0 +1,754 @@
+{
+  "id": "sdz.builtin.windows",
+  "name": "Sdz Disk Helm 内置保守规则",
+  "version": "0.1.0",
+  "license": "MIT",
+  "source": "Builtin",
+  "description": "只覆盖常见且路径稳定的目录；未命中内容保持未知，不生成迁移建议。",
+  "verifiedAt": "2026-11-29T00:00:00+08:00",
+  "rules": [
+    {
+      "id": "app.wechat.current",
+      "applicationId": "tencent.wechat",
+      "applicationName": "微信（新版）",
+      "aliases": ["WeChat", "xwechat"],
+      "publisher": "Tencent",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\xwechat_files", "%APPDATA%\\Tencent\\xwechat"],
+        "directorySignatures": ["all_users"],
+        "registryKeys": ["HKCU\\Software\\Tencent\\WeChat"]
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "聊天记录、接收文件与小程序数据",
+        "regenerable": false,
+        "sensitivity": "High",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "优先使用微信设置中的文件存储位置迁移"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "迁移前必须在微信设置中完成存储位置切换，避免应用继续写回原目录",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "app.wechat.legacy",
+      "applicationId": "tencent.wechat.legacy",
+      "applicationName": "微信（旧版数据）",
+      "aliases": ["WeChat Files"],
+      "publisher": "Tencent",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\Documents\\WeChat Files"],
+        "directorySignatures": ["All Users", "WMPF"],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "旧版微信聊天记录与文件",
+        "regenerable": false,
+        "sensitivity": "High",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "确认旧版微信是否仍在使用后再迁移"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "新版微信启用后旧数据可能只剩归档价值",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "app.qq.files",
+      "applicationId": "tencent.qq",
+      "applicationName": "QQ 文件",
+      "aliases": ["Tencent Files"],
+      "publisher": "Tencent",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\Documents\\Tencent Files"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "QQ 聊天记录与接收文件",
+        "regenerable": false,
+        "sensitivity": "High",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "使用 QQ 的文件管理设置迁移"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "迁移前退出 QQ",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "app.qq.data",
+      "applicationId": "tencent.qq",
+      "applicationName": "QQ 配置数据",
+      "publisher": "Tencent",
+      "match": {
+        "pathPatterns": ["%APPDATA%\\Tencent\\QQ"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "QQ 账号配置与本地缓存",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": false
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "由 QQ 自身管理，不建议手动搬移"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "app.qqbrowser",
+      "applicationId": "tencent.qqbrowser",
+      "applicationName": "QQ 浏览器",
+      "publisher": "Tencent",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\Tencent\\QQBrowser"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "浏览器缓存与账号数据",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": false
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "由浏览器设置管理"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "cache.unreal",
+      "applicationId": "epic.unrealengine",
+      "applicationName": "Unreal Engine 缓存",
+      "aliases": ["UE", "DDC", "Zen"],
+      "publisher": "Epic Games",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\UnrealEngine"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "派生数据缓存、Zen 缓存与项目缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "缓存放 NVMe 卷，避免放机械盘拖慢编译"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "可直接清理或迁移，编辑器会重建",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "cache.temp",
+      "applicationId": "system.temp",
+      "applicationName": "临时文件",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\Temp", "%TEMP%"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "系统与应用临时文件",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "建议通过系统设置把 TEMP 指向 NVMe 数据盘"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "关闭相关应用后再清理或迁移",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.npm",
+      "applicationId": "dev.npm",
+      "applicationName": "npm 缓存",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\npm-cache", "%APPDATA%\\npm-cache"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "npm 包缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "通过 npm 配置 cache 目录"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.pip",
+      "applicationId": "dev.pip",
+      "applicationName": "pip 缓存",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\pip\\Cache"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "Python 包下载缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "通过 PIP_CACHE_DIR 指定新位置"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.go",
+      "applicationId": "dev.go",
+      "applicationName": "Go 编译缓存",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\go-build"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "Go 构建缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "通过 GOCACHE 指定新位置"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.nuget",
+      "applicationId": "dev.nuget",
+      "applicationName": "NuGet 包缓存",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\.nuget\\packages"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": ".NET 包缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "通过 NUGET_PACKAGES 指定新位置"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.maven",
+      "applicationId": "dev.maven",
+      "applicationName": "Maven 本地仓库",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\.m2\\repository"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "Java 依赖缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "通过 settings.xml 的 localRepository 指定新位置"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.uv",
+      "applicationId": "dev.uv",
+      "applicationName": "uv 缓存",
+      "match": {
+        "pathPatterns": ["%APPDATA%\\uv"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "uv 包缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "通过 UV_CACHE_DIR 指定新位置"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.winget",
+      "applicationId": "microsoft.winget",
+      "applicationName": "WinGet 缓存",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\Microsoft\\WinGet"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "安装包与清单缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "可通过存储感知或官方命令清理"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "cache.unity",
+      "applicationId": "unity.editor",
+      "applicationName": "Unity 缓存",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\Unity\\cache"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "Unity 资源导入缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "缓存可重建"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "app.jetbrains",
+      "applicationId": "jetbrains.toolbox",
+      "applicationName": "JetBrains 本地缓存",
+      "publisher": "JetBrains",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\JetBrains"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "IDE 索引与缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "IDE 会重建索引"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "app.vscode",
+      "applicationId": "microsoft.vscode",
+      "applicationName": "VS Code 用户数据",
+      "publisher": "Microsoft",
+      "match": {
+        "pathPatterns": ["%APPDATA%\\Code"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Application",
+        "purpose": "编辑器配置、扩展与缓存",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": false
+      },
+      "routing": {
+        "allowedTypes": ["Application"],
+        "note": "由编辑器自身管理，不建议手动搬移"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "app.qoder",
+      "applicationId": "qoder.desktop",
+      "applicationName": "Qoder 应用数据",
+      "match": {
+        "pathPatterns": ["%APPDATA%\\com.qodercn.app.stable"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Application",
+        "purpose": "应用配置、日志与索引",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": false
+      },
+      "routing": {
+        "allowedTypes": ["Application"],
+        "note": "不能整个手删或搬移"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "app.workbuddy",
+      "applicationId": "workbuddy.desktop",
+      "applicationName": "WorkBuddy 数据",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\.workbuddy"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Application",
+        "purpose": "运行时、项目索引与历史",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": false
+      },
+      "routing": {
+        "allowedTypes": ["Application"],
+        "note": "含项目索引，不能整个手删"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "cache.dev",
+      "applicationId": "dev.cache",
+      "applicationName": "开发工具缓存",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\.cache"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Cache",
+        "purpose": "Codex、Puppeteer 等工具缓存",
+        "regenerable": true,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Cache"],
+        "note": "可重建，但可能被工具直接引用"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "app.local.programs",
+      "applicationId": "system.userprograms",
+      "applicationName": "用户级安装软件",
+      "match": {
+        "pathPatterns": ["%LOCALAPPDATA%\\Programs"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Application",
+        "purpose": "用户级安装的应用程序",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": false
+      },
+      "routing": {
+        "allowedTypes": ["Application"],
+        "note": "通过安装器迁移，不要直接剪切"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "user.downloads",
+      "applicationId": "user.downloads",
+      "applicationName": "下载目录",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\Downloads"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "浏览器与工具下载文件",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "可通过系统位置设置迁移"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "user.desktop",
+      "applicationId": "user.desktop",
+      "applicationName": "桌面",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\Desktop"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "UserData",
+        "purpose": "桌面文件与项目入口",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["UserData"],
+        "note": "建议桌面只保留快捷方式，实体文件移入数据盘"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "media.pictures",
+      "applicationId": "user.pictures",
+      "applicationName": "图片",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\Pictures"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Media",
+        "purpose": "截图、照片与图片素材",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Media"],
+        "note": "适合放机械盘"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "media.videos",
+      "applicationId": "user.videos",
+      "applicationName": "视频",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\Videos"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Media",
+        "purpose": "录屏与视频文件",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Media"],
+        "note": "适合放机械盘"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "project.unreal",
+      "applicationId": "epic.unrealengine",
+      "applicationName": "Unreal 项目",
+      "publisher": "Epic Games",
+      "match": {
+        "pathPatterns": ["%USERPROFILE%\\Documents\\Unreal Projects"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Project",
+        "purpose": "Unreal 工程与中间文件",
+        "regenerable": false,
+        "sensitivity": "Medium",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Project"],
+        "note": "活跃项目放 NVMe，归档放机械盘"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": false
+      }
+    },
+    {
+      "id": "game.steam",
+      "applicationId": "valve.steam",
+      "applicationName": "Steam 游戏库",
+      "publisher": "Valve",
+      "match": {
+        "pathPatterns": ["%PROGRAMFILES(X86)%\\Steam\\steamapps", "%PROGRAMFILES%\\Steam\\steamapps"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Game",
+        "purpose": "Steam 游戏安装数据",
+        "regenerable": false,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Game"],
+        "note": "用 Steam 库文件夹功能移动"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    },
+    {
+      "id": "game.epic",
+      "applicationId": "epic.games",
+      "applicationName": "Epic 游戏",
+      "publisher": "Epic Games",
+      "match": {
+        "pathPatterns": ["%PROGRAMFILES%\\Epic Games"],
+        "directorySignatures": [],
+        "registryKeys": []
+      },
+      "classification": {
+        "contentType": "Game",
+        "purpose": "Epic 游戏安装数据",
+        "regenerable": false,
+        "sensitivity": "Low",
+        "migratable": true
+      },
+      "routing": {
+        "allowedTypes": ["Game"],
+        "note": "用 Epic 启动器的移动功能"
+      },
+      "metadata": {
+        "verifiedAt": "2026-11-29T00:00:00+08:00",
+        "notes": "",
+        "officialMigration": true
+      }
+    }
+  ]
+}
