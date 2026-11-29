@@ -1,27 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1142 124" width="1142" height="124" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
-  <g font-size="15" font-weight="500" text-anchor="middle">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 220" width="640" height="220" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <g font-size="16" font-weight="500" text-anchor="middle">
     <g fill="#EAF0FF" stroke="#C3D3FF" stroke-width="1.5">
-      <rect x="16" y="34" width="160" height="54" rx="12"/>
-      <rect x="206" y="34" width="160" height="54" rx="12"/>
-      <rect x="396" y="34" width="160" height="54" rx="12"/>
-      <rect x="586" y="34" width="160" height="54" rx="12"/>
-      <rect x="776" y="34" width="160" height="54" rx="12"/>
+      <rect x="16" y="30" width="180" height="58" rx="14"/>
+      <rect x="230" y="30" width="180" height="58" rx="14"/>
+      <rect x="444" y="30" width="180" height="58" rx="14"/>
+      <rect x="16" y="132" width="180" height="58" rx="14"/>
+      <rect x="230" y="132" width="180" height="58" rx="14"/>
     </g>
-    <rect x="966" y="34" width="160" height="54" rx="12" fill="#2F6BFF"/>
+    <rect x="444" y="132" width="180" height="58" rx="14" fill="#2F6BFF"/>
     <g fill="#1B2333">
-      <text x="96" y="66">枚举固定 NTFS 卷</text>
-      <text x="286" y="66">目录级扫描</text>
-      <text x="476" y="66">规则匹配与归属</text>
-      <text x="666" y="66">对照允许类型矩阵</text>
-      <text x="856" y="66">生成整理方案</text>
+      <text x="106" y="65">枚举固定 NTFS 卷</text>
+      <text x="320" y="65">目录级扫描</text>
+      <text x="534" y="65">规则匹配与归属</text>
+      <text x="106" y="167">对照允许类型矩阵</text>
+      <text x="320" y="167">生成整理方案</text>
     </g>
-    <text x="1046" y="66" fill="#FFFFFF">导出报告</text>
+    <text x="534" y="167" fill="#FFFFFF">导出报告</text>
   </g>
-  <g stroke="#98A2B3" stroke-width="2" fill="#98A2B3">
-    <line x1="182" y1="61" x2="194" y2="61"/><polygon points="206,61 196,56 196,66"/>
-    <line x1="372" y1="61" x2="384" y2="61"/><polygon points="396,61 386,56 386,66"/>
-    <line x1="562" y1="61" x2="574" y2="61"/><polygon points="586,61 576,56 576,66"/>
-    <line x1="752" y1="61" x2="764" y2="61"/><polygon points="776,61 766,56 766,66"/>
-    <line x1="942" y1="61" x2="954" y2="61"/><polygon points="966,61 956,56 956,66"/>
+  <g fill="#98A2B3">
+    <g stroke="#98A2B3" stroke-width="2">
+      <line x1="196" y1="59" x2="208" y2="59"/>
+      <line x1="410" y1="59" x2="422" y2="59"/>
+      <line x1="196" y1="161" x2="208" y2="161"/>
+      <line x1="410" y1="161" x2="422" y2="161"/>
+      <path d="M534 88 V110 H106 V126" fill="none" stroke-linejoin="round"/>
+    </g>
+    <polygon points="230,59 220,54 220,64"/>
+    <polygon points="444,59 434,54 434,64"/>
+    <polygon points="230,161 220,156 220,166"/>
+    <polygon points="444,161 434,156 434,166"/>
+    <polygon points="106,132 101,122 111,122"/>
   </g>
 </svg>
