@@ -8,12 +8,14 @@ public sealed class SpecStore
 {
     public SpecStore(string directory)
     {
-        Directory.CreateDirectory(directory);
+        DirectoryPath = directory;
         FilePath = Path.Combine(directory, "spec.json");
     }
 
     public static string DefaultDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SdzDiskHelm");
+
+    public string DirectoryPath { get; }
 
     public string FilePath { get; }
 
@@ -54,6 +56,8 @@ public sealed class SpecStore
     public void Save(DiskSpecification spec)
     {
         spec.UpdatedAt = DateTimeOffset.Now;
+        // 惰性建目录：只有真正需要落盘时才创建，扫描与启动不产生任何文件夹。
+        Directory.CreateDirectory(DirectoryPath);
         File.WriteAllText(FilePath, RulePackJson.SerializeSpec(spec), new UTF8Encoding(false));
     }
 

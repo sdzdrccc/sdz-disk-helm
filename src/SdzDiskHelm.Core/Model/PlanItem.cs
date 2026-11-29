@@ -57,6 +57,17 @@ public sealed class PlanItem
 
     public string SizeText => FormatSize(Observation.SizeBytes);
 
+    /// <summary>目录名以 . 开头（如 .cache、.gradle），界面需要与普通目录区分显示。</summary>
+    public bool IsDotFolder
+    {
+        get
+        {
+            var trimmed = System.IO.Path.TrimEndingDirectorySeparator(Observation.Path);
+            var name = System.IO.Path.GetFileName(trimmed);
+            return name.StartsWith(".", StringComparison.Ordinal);
+        }
+    }
+
     public string ActionText => Action.Display();
 
     public string TypeText => Observation.ContentType.Display();

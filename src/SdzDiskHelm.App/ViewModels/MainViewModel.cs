@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Windows;
 using Microsoft.Win32;
@@ -41,14 +43,44 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isIncomplete;
     private PlanItem? _selectedItem;
     private string _ruleWarning = "";
+    private int _activePage;
+    private int _filterIndex;
+    private string _scanSummary = "尚未扫描";
+    private VolumeFilterVm? _volumeFilter;
+    private bool _showAllItems;
+    private int _hiddenCount;
+    private long _hiddenBytes;
+    private double _coveragePercent;
+    private string _coverageDetail = "尚未扫描";
+    private string _lastScanText = "—";
 
     public MainViewModel()
     {
-        ScanCommand = new AsyncRelayCommand(ScanAsync, () => !IsScanning);
+        ScanCommand = new AsyncRelayCommand(ScanAsync, () => !IsScanning && HasScanVolumeSelection);
         CancelCommand = new RelayCommand(_ => _cts?.Cancel(), _ => IsScanning);
         ExportMarkdownCommand = new RelayCommand(_ => ExportPlan(json: false), _ => HasScanned && _items.Count > 0);
         ExportJsonCommand = new RelayCommand(_ => ExportPlan(json: true), _ => HasScanned && _items.Count > 0);
         InitCommand = new RelayCommand(_ => InitializeDirectories(), _ => !IsScanning && _volumes.Count > 0);
+        NavigateCommand = new RelayCommand(p =>
+        {
+            if (p is not null && int.TryParse(p.ToString(), out var page))
+            {
+                ActivePage = page;
+            }
+        });
+        FilterCommand = new RelayCommand(p =>
+        {
+            if (p is not null && int.TryParse(p.ToString(), out var filter))
+            {
+                FilterIndex = filter;
+            }
+        });
+        OpenDataFolderCommand = new RelayCommand(_ => OpenDataFolder());
+        OpenSelectedFolderCommand = new RelayCommand(_ => OpenSelectedFolder(), _ => HasSelection);
+        OpenRepoCommand = new RelayCommand(_ => OpenRepository());
+        ToggleShowAllCommand = new RelayCommand(_ => ShowAllItems = !ShowAllItems);
+        SelectAllVolumesCommand = new RelayCommand(_ => SetAllScanVolumes(true));
+        ClearVolumesCommand = new RelayCommand(_ => SetAllScanVolumes(false));
 
         LoadRules();
         LoadVolumes();
@@ -58,12 +90,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<PlanItem> Findings { get; } = new();
     public ObservableCollection<MatrixRowVm> Matrix { get; } = new();
     public ObservableCollection<VolumeHeaderVm> MatrixHeaders { get; } = new();
+    public ObservableCollection<VolumeFilterVm> VolumeFilters { get; } = new();
+    public ObservableCollection<VolumeOptionVm> ScanVolumes { get; } = new();
 
     public AsyncRelayCommand ScanCommand { get; }
     public RelayCommand CancelCommand { get; }
     public RelayCommand ExportMarkdownCommand { get; }
     public RelayCommand ExportJsonCommand { get; }
     public RelayCommand InitCommand { get; }
+    public RelayCommand NavigateCommand { get; }
+    public RelayCommand FilterCommand { get; }
+    public RelayCommand OpenDataFolderCommand { get; }
+    public RelayCommand OpenSelectedFolderCommand { get; }
+    public RelayCommand OpenRepoCommand { get; }
+    public RelayCommand ToggleShowAllCommand { get; }
+    public RelayCommand SelectAllVolumesCommand { get; }
+    public RelayCommand ClearVolumesCommand { get; }
 
     public bool IsScanning
     {
@@ -73,8 +115,43 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (Set(ref _isScanning, value))
             {
                 RaiseCommands();
+                OnPropertyChanged(nameof(ScanButtonText));
             }
         }
+    }
+
+    public string ScanButtonText => IsScanning ? "扫描中…" : "开始扫描";
+
+    public bool HasScanVolumeSelection => ScanVolumes.Any(v => v.IsSelected);
+
+    public string ScanScopeText
+    {
+        get
+        {
+            var selected = ScanVolumes.Where(v => v.IsSelected).Select(v => v.Letter).ToList();
+            return selected.Count == ScanVolumes.Count && ScanVolumes.Count > 0
+                ? $"全部 {ScanVolumes.Count} 块"
+                : selected.Count == 0
+                    ? "未选择"
+                    : string.Join("、", selected);
+        }
+    }
+
+    private void SetAllScanVolumes(bool value)
+    {
+        foreach (var option in ScanVolumes)
+        {
+            option.SetSilently(value);
+        }
+
+        OnScanSelectionChanged();
+    }
+
+    private void OnScanSelectionChanged()
+    {
+        OnPropertyChanged(nameof(HasScanVolumeSelection));
+        OnPropertyChanged(nameof(ScanScopeText));
+        ScanCommand.RaiseCanExecuteChanged();
     }
 
     public bool HasScanned
@@ -85,6 +162,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (Set(ref _hasScanned, value))
             {
                 RaiseCommands();
+                OnPropertyChanged(nameof(MigratableSizeText));
             }
         }
     }
@@ -121,13 +199,148 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (Set(ref _selectedItem, value))
             {
                 OnPropertyChanged(nameof(HasSelection));
+                OpenSelectedFolderCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public bool HasSelection => _selectedItem is not null;
+
+    public string SpecPath => _specStore.FilePath;
+
+    public string DataDirectory => SpecStore.DefaultDirectory;
+
+    public string RulesDirectory => Path.Combine(SpecStore.DefaultDirectory, "rules");
+
+    public string VersionText
+    {
+        get
+        {
+            var version = Assembly.GetExecutingAssembly().GetName().Version;
+            return version is null ? "0.1.0" : version.ToString(3);
+        }
+    }
+
+    public string RuleStatusText =>
+        _ruleWarning.Length > 0 ? _ruleWarning : $"规则已加载：内置 1 套 · 外部 {Math.Max(0, _packs.Count - 1)} 套";
+
+    public int ActivePage
+    {
+        get => _activePage;
+        set
+        {
+            if (Set(ref _activePage, value))
+            {
+                OnPropertyChanged(nameof(PageTitle));
+                OnPropertyChanged(nameof(PageSubtitle));
             }
         }
     }
 
-    public bool HasSelection => _selectedItem is not null;
+    public string PageTitle => ActivePage switch
+    {
+        1 => "目录清单",
+        2 => "规范矩阵",
+        3 => "导出报告",
+        4 => "设置与关于",
+        _ => "概览",
+    };
 
-    public string SpecPath => _specStore.FilePath;
+    public string PageSubtitle => ActivePage switch
+    {
+        1 => "按建议类型筛选，选中一行查看七问说明。",
+        2 => "定义每块盘允许存放的内容类型；系统盘锁定为只放系统内容。",
+        3 => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
+        4 => "数据位置、规则包状态与版本信息。",
+        _ => "本机固定磁盘的容量概况与扫描入口。",
+    };
+
+    public int FilterIndex
+    {
+        get => _filterIndex;
+        set
+        {
+            if (Set(ref _filterIndex, value))
+            {
+                ApplyFilter();
+            }
+        }
+    }
+
+    public VolumeFilterVm? SelectedVolumeFilter
+    {
+        get => _volumeFilter;
+        set
+        {
+            if (Set(ref _volumeFilter, value))
+            {
+                ApplyFilter();
+            }
+        }
+    }
+
+    public int MigrateCount => _items.Count(i => i.Action == PlanAction.Migrate);
+
+    public int ReviewCount => _items.Count(i => i.Action == PlanAction.ManualReview);
+
+    public int KeepCount => _items.Count(i => i.Action == PlanAction.Keep);
+
+    public int TotalCount => _items.Count;
+
+    public bool HasFindings => _items.Count > 0;
+
+    public bool IsFilterEmpty => _items.Count > 0 && Findings.Count == 0;
+
+    public bool ShowAllItems
+    {
+        get => _showAllItems;
+        set
+        {
+            if (Set(ref _showAllItems, value))
+            {
+                ApplyFilter();
+                OnPropertyChanged(nameof(ToggleShowAllText));
+            }
+        }
+    }
+
+    public string ToggleShowAllText => ShowAllItems ? "只看大项" : "显示全部";
+
+    public int HiddenCount => _hiddenCount;
+
+    public long HiddenBytes => _hiddenBytes;
+
+    public bool HasHiddenItems => _hiddenCount > 0;
+
+    public string HiddenSummaryText => _hiddenCount == 0
+        ? ""
+        : $"已折叠 {_hiddenCount} 个小目录，共 {PlanItem.FormatSize(_hiddenBytes)}";
+
+    public double CoveragePercent => _coveragePercent;
+
+    public string CoverageText => _items.Count == 0 ? "—" : $"{_coveragePercent:0}%";
+
+    public string CoverageDetail => _coverageDetail;
+
+    public string MigratableSizeText =>
+        _items.Count == 0 ? "—" : PlanItem.FormatSize(_items.Where(i => i.Action == PlanAction.Migrate).Sum(i => i.Observation.SizeBytes));
+
+    public string ScanSummaryText
+    {
+        get => _scanSummary;
+        private set => Set(ref _scanSummary, value);
+    }
+
+    public string LastScanText
+    {
+        get => _lastScanText;
+        private set => Set(ref _lastScanText, value);
+    }
+
+    public string VolumeCountText => $"{_volumes.Count} 块";
+
+    public string TotalCapacityText => PlanItem.FormatSize(_volumes.Sum(v => v.TotalBytes));
+
+    public string FreeCapacityText => PlanItem.FormatSize(_volumes.Sum(v => v.FreeBytes));
 
     private void LoadVolumes()
     {
@@ -140,12 +353,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             StatusText = _volumes.Count == 0
                 ? "未发现可管理的固定 NTFS 卷。"
-                : $"已发现 {_volumes.Count} 块固定 NTFS 卷。点击“开始扫描”生成治理方案；扫描只读，不修改文件。";
+                : $"已发现 {_volumes.Count} 块固定 NTFS 卷。点击“开始扫描”生成治理方案；扫描只读，不新建或修改任何文件夹。";
 
             if (_ruleWarning.Length > 0)
             {
                 StatusText += " " + _ruleWarning;
             }
+
+            OnPropertyChanged(nameof(VolumeCountText));
+            OnPropertyChanged(nameof(TotalCapacityText));
+            OnPropertyChanged(nameof(FreeCapacityText));
+            OnPropertyChanged(nameof(RuleStatusText));
         }
         catch (Exception ex)
         {
@@ -195,6 +413,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             VolumeCards.Add(new VolumeCardVm(volume));
         }
+
+        ScanVolumes.Clear();
+        foreach (var volume in _volumes.OrderBy(v => v.DriveLetter))
+        {
+            ScanVolumes.Add(new VolumeOptionVm(volume, OnScanSelectionChanged));
+        }
+
+        var previous = SelectedVolumeFilter?.Id;
+        VolumeFilters.Clear();
+        VolumeFilters.Add(new VolumeFilterVm("all", "全部磁盘"));
+        foreach (var volume in _volumes.OrderBy(v => v.DriveLetter))
+        {
+            VolumeFilters.Add(new VolumeFilterVm(volume.Id, $"{volume.DriveLetter}:"));
+        }
+
+        SelectedVolumeFilter = VolumeFilters.FirstOrDefault(f => f.Id == previous) ?? VolumeFilters[0];
     }
 
     private void BuildMatrix()
@@ -260,8 +494,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private async Task ScanAsync()
     {
-        if (IsScanning || _volumes.Count == 0)
+        var selectedVolumes = _volumes
+            .Where(v => ScanVolumes.Any(o => o.Id == v.Id && o.IsSelected))
+            .ToList();
+        if (IsScanning || selectedVolumes.Count == 0)
         {
+            if (selectedVolumes.Count == 0)
+            {
+                StatusText = "请至少勾选一块磁盘。";
+            }
+
             return;
         }
 
@@ -280,7 +522,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try
         {
             var candidates = ScanCandidateBuilder.Build(
-                _volumes,
+                selectedVolumes,
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
             if (candidates.Count == 0)
@@ -289,7 +531,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            StatusText = $"准备扫描 {candidates.Count} 个目录…";
+            ScanSummaryText = "准备扫描…";
+            StatusText =
+                $"准备扫描 {candidates.Count} 个目录（{string.Join("、", selectedVolumes.Select(v => $"{v.DriveLetter}:"))}）…";
 
             try
             {
@@ -305,6 +549,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ScanPercent = p.CandidatesTotal == 0
                     ? 0
                     : (double)p.CandidatesDone / p.CandidatesTotal * 100;
+                ScanSummaryText = $"{p.CandidatesDone}/{p.CandidatesTotal} 个候选目录";
                 StatusText =
                     $"扫描中 {p.CandidatesDone}/{p.CandidatesTotal} · {p.DirectoriesScanned:N0} 个子目录 · " +
                     $"{PlanItem.FormatSize(p.BytesMeasured)} · {Shorten(p.CurrentPath)}";
@@ -335,9 +580,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             HasScanned = true;
 
             var seconds = (_meta.FinishedAt - _meta.StartedAt).TotalSeconds;
+            ScanSummaryText = $"{_items.Count} 个目录 · {migrate} 条迁移建议 · {manual} 条待人工确认";
+            LastScanText = _meta.FinishedAt.ToString("MM-dd HH:mm");
             StatusText = _meta.Cancelled
                 ? $"扫描已取消：以下方案基于已完成部分（{_observations.Count} 个目录），结果不完整。"
                 : $"扫描完成：{_items.Count} 个目录 · {migrate} 条迁移建议 · {manual} 条待人工确认 · 用时 {seconds:0.0}s";
+
+            ActivePage = 1;
         }
         catch (OperationCanceledException)
         {
@@ -414,16 +663,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             .ThenByDescending(i => i.Observation.SizeBytes)
             .ToList();
 
-        Findings.Clear();
-        foreach (var item in _items)
-        {
-            Findings.Add(item);
-        }
+        ApplyFilter();
 
-        if (SelectedItem is not null && !_items.Contains(SelectedItem))
+        var coverage = PlanStats.Compute(_items);
+        _coveragePercent = coverage.Percent;
+        _coverageDetail = coverage.TotalBytes == 0
+            ? "尚未扫描"
+            : $"已识别 {PlanItem.FormatSize(coverage.KnownBytes)} · 未知 {PlanItem.FormatSize(coverage.UnknownBytes)}";
+        OnPropertyChanged(nameof(CoveragePercent));
+        OnPropertyChanged(nameof(CoverageText));
+        OnPropertyChanged(nameof(CoverageDetail));
+
+        if (SelectedItem is not null && !Findings.Contains(SelectedItem))
         {
             SelectedItem = null;
         }
+
+        OnPropertyChanged(nameof(MigrateCount));
+        OnPropertyChanged(nameof(ReviewCount));
+        OnPropertyChanged(nameof(KeepCount));
+        OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(HasFindings));
+        OnPropertyChanged(nameof(MigratableSizeText));
+        OnPropertyChanged(nameof(ScanSummaryText));
+        OnPropertyChanged(nameof(RuleStatusText));
 
         if (updateStatus)
         {
@@ -432,6 +695,52 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         RaiseCommands();
     }
+
+    private void ApplyFilter()
+    {
+        var matched = _items.Where(MatchesFilter).ToList();
+
+        List<PlanItem> shown;
+        if (ShowAllItems)
+        {
+            shown = matched;
+            _hiddenCount = 0;
+            _hiddenBytes = 0;
+        }
+        else
+        {
+            var compacted = PlanCompactor.Compact(matched);
+            shown = compacted.Visible;
+            _hiddenCount = compacted.HiddenCount;
+            _hiddenBytes = compacted.HiddenBytes;
+        }
+
+        Findings.Clear();
+        foreach (var item in shown)
+        {
+            Findings.Add(item);
+        }
+
+        OnPropertyChanged(nameof(IsFilterEmpty));
+        OnPropertyChanged(nameof(HiddenCount));
+        OnPropertyChanged(nameof(HiddenBytes));
+        OnPropertyChanged(nameof(HasHiddenItems));
+        OnPropertyChanged(nameof(HiddenSummaryText));
+    }
+
+    private bool MatchesFilter(PlanItem item) =>
+        MatchesVolume(item) && FilterIndex switch
+        {
+            1 => item.Action == PlanAction.Migrate,
+            2 => item.Action == PlanAction.ManualReview,
+            3 => item.Action == PlanAction.Keep,
+            _ => true,
+        };
+
+    private bool MatchesVolume(PlanItem item) =>
+        SelectedVolumeFilter is null
+        || SelectedVolumeFilter.Id == "all"
+        || string.Equals(item.Observation.VolumeId, SelectedVolumeFilter.Id, StringComparison.OrdinalIgnoreCase);
 
     private void ExportPlan(bool json)
     {
@@ -511,6 +820,59 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         StatusText = "规范空目录初始化完成。";
         MessageBox.Show(builder.ToString(), "初始化结果", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OpenSelectedFolder()
+    {
+        var path = SelectedItem?.Observation.Path;
+        if (string.IsNullOrEmpty(path) || !Directory.Exists(path))
+        {
+            MessageBox.Show("该目录当前不可访问，可能已被移动或删除。", "打开目录",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = $"\"{path}\"",
+            UseShellExecute = true,
+        });
+    }
+
+    private void OpenRepository()
+    {
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "https://github.com/sdzdrccc/sdz-disk-helm",
+            UseShellExecute = true,
+        });
+    }
+
+    private void OpenDataFolder()
+    {
+        try
+        {
+            if (Directory.Exists(SpecStore.DefaultDirectory))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"\"{SpecStore.DefaultDirectory}\"",
+                    UseShellExecute = true,
+                });
+                return;
+            }
+
+            MessageBox.Show(
+                "还没有生成过数据目录。\n\n规范文件只在你调整矩阵或导出方案后才会创建：\n" + SpecStore.DefaultDirectory,
+                "数据目录尚未创建", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("无法打开数据目录：" + ex.Message, "打开目录",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private static Dictionary<string, string> BuildVariables()

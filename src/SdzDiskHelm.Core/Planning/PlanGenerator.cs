@@ -1,3 +1,4 @@
+using System.Text;
 using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Rules;
 
@@ -175,7 +176,7 @@ public sealed class PlanGenerator
 
         var policy = specification.PolicyFor(best.Id);
         var root = ChooseRoot(policy, observation.ContentType);
-        var folderName = Sanitize(observation.AppName ?? observation.DisplayName);
+        var folderName = TargetFolderName(observation);
         var path = $"{best.RootPath}{root}\\{folderName}";
 
         return (best, path, enough);
@@ -205,11 +206,63 @@ public sealed class PlanGenerator
         return match ?? policy.RootDirectories[0];
     }
 
-    private static string Sanitize(string name)
+    /// <summary>
+    /// 目标目录名只用 ASCII：优先用应用标识（tencent.wechat → tencent-wechat），
+    /// 其次用本身已是 ASCII 的名称；中文等非 ASCII 名称退化为稳定的短哈希目录名。
+    /// </summary>
+    private static string TargetFolderName(DirectoryObservation observation)
     {
-        var invalid = System.IO.Path.GetInvalidFileNameChars();
-        var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
-        return cleaned.Length == 0 ? "Unnamed" : cleaned;
+        var byId = ToAsciiSlug(observation.AppId);
+        if (byId.Length > 0)
+        {
+            return byId;
+        }
+
+        foreach (var candidate in new[] { observation.AppName, observation.DisplayName })
+        {
+            var slug = ToAsciiSlug(candidate);
+            if (slug.Length > 0)
+            {
+                return slug;
+            }
+        }
+
+        return "app-" + StableHash(observation.Path);
+    }
+
+    private static string ToAsciiSlug(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return "";
+        }
+
+        var builder = new StringBuilder(text.Length);
+        foreach (var ch in text)
+        {
+            if (ch is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9'))
+            {
+                builder.Append(char.ToLowerInvariant(ch));
+            }
+            else if (builder.Length > 0 && builder[^1] != '-')
+            {
+                builder.Append('-');
+            }
+        }
+
+        return builder.ToString().Trim('-');
+    }
+
+    private static string StableHash(string text)
+    {
+        var hash = 2166136261u;
+        foreach (var ch in text)
+        {
+            hash ^= ch;
+            hash *= 16777619u;
+        }
+
+        return hash.ToString("x8");
     }
 
     private static RiskLevel RiskFor(DirectoryObservation observation)

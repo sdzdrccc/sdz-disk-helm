@@ -21,8 +21,12 @@ var tests = new List<(string Name, Action Body)>
     ("规划器：未知与不稳定状态不迁移", PlannerManual),
     ("导出：Markdown 七问与 JSON 结构", Exports),
     ("扫描器：大小统计与 Junction 跳过", ScannerBasics),
+    ("扫描不写入：不新建文件或文件夹", ScanWritesNothing),
     ("初始化：只创建空目录", InitializerSafety),
     ("规范存储：默认值与往返保存", SpecStoreRoundTrip),
+    ("规范存储：未保存前不建目录", SpecStoreLazyDirectory),
+    ("方案精简：大项阈值、Top N 与折叠统计", PlanCompaction),
+    ("覆盖率：按体积统计已识别与未知", PlanCoverage),
 };
 
 var failed = 0;
@@ -312,11 +316,26 @@ static void PlannerMigrate()
     userData.ContentType = ContentType.UserData;
     userData.Confidence = Confidence.Confirmed;
     userData.Sensitivity = Sensitivity.High;
+    userData.AppId = "tencent.wechat";
     userData.AppName = "微信（新版）";
 
-    var result = generator.Generate(new[] { cache, userData }, volumes, spec, Array.Empty<RulePack>());
+    var dotCache = ObsSized(@"C:\Users\T\.gradle", 512L * 1024 * 1024);
+    dotCache.VolumeId = "vol-c";
+    dotCache.ContentType = ContentType.Cache;
+    dotCache.Confidence = Confidence.Probable;
+    dotCache.Regenerable = true;
+
+    var chineseOnly = ObsSized(@"C:\Users\T\某应用数据", 100L * 1024 * 1024);
+    chineseOnly.VolumeId = "vol-c";
+    chineseOnly.ContentType = ContentType.UserData;
+    chineseOnly.Confidence = Confidence.Probable;
+    chineseOnly.AppName = "某应用";
+
+    var result = generator.Generate(new[] { cache, userData, chineseOnly, dotCache }, volumes, spec, Array.Empty<RulePack>());
+    var dotItem = result.Items.First(i => i.Observation == dotCache);
     var cacheItem = result.Items.First(i => i.Observation == cache);
     var dataItem = result.Items.First(i => i.Observation == userData);
+    var hashItem = result.Items.First(i => i.Observation == chineseOnly);
 
     Check.Equal(PlanAction.Migrate, cacheItem.Action);
     Check.Equal('D', cacheItem.TargetDriveLetter);
@@ -327,6 +346,16 @@ static void PlannerMigrate()
     Check.Equal('E', dataItem.TargetDriveLetter);
     Check.Equal(RiskLevel.High, dataItem.Risk);
     Check.True(dataItem.PreconditionsText.Contains("备份"));
+
+    // 目标路径只用 ASCII：应用标识优先，无标识时退化为稳定短哈希。
+    Check.True(IsAscii(cacheItem.TargetPath!));
+    Check.True(dataItem.TargetPath!.EndsWith(@"\tencent-wechat", StringComparison.Ordinal), dataItem.TargetPath!);
+    Check.True(IsAscii(hashItem.TargetPath!), hashItem.TargetPath!);
+    Check.True(hashItem.TargetPath!.Contains(@"\app-"), hashItem.TargetPath!);
+
+    // 点开头的目录要被标记出来，普通目录不标。
+    Check.True(dotItem.IsDotFolder, "点开头目录应标记为隐藏");
+    Check.False(cacheItem.IsDotFolder, "普通目录不应标记为隐藏");
 }
 
 static void PlannerManual()
@@ -494,7 +523,120 @@ static void SpecStoreRoundTrip()
     }
 }
 
+static void PlanCompaction()
+{
+    var items = new List<PlanItem>();
+
+    for (var i = 0; i < 3; i++)
+    {
+        var obs = ObsSized($@"C:\Data\migrate-{i}", 1024L * 1024);
+        obs.ContentType = ContentType.UserData;
+        items.Add(new PlanItem { Observation = obs, Action = PlanAction.Migrate });
+    }
+
+    for (var i = 0; i < 2; i++)
+    {
+        var obs = ObsSized($@"C:\Data\big-{i}", 300L * 1024 * 1024);
+        obs.ContentType = ContentType.Cache;
+        items.Add(new PlanItem { Observation = obs, Action = PlanAction.ManualReview });
+    }
+
+    for (var i = 0; i < 35; i++)
+    {
+        var obs = ObsSized($@"C:\Data\small-{i}", 10L * 1024 * 1024);
+        items.Add(new PlanItem { Observation = obs, Action = PlanAction.ManualReview });
+    }
+
+    var compacted = PlanCompactor.Compact(items, topCount: 10, bigItemThreshold: 200L * 1024 * 1024);
+
+    Check.Equal(13, compacted.Visible.Count);
+    Check.Equal(27, compacted.HiddenCount);
+    Check.Equal(27L * 10 * 1024 * 1024, compacted.HiddenBytes);
+    Check.True(compacted.Visible.Any(i => i.Action == PlanAction.Migrate), "迁移建议不应被折叠");
+}
+
+static void PlanCoverage()
+{
+    var items = new List<PlanItem>();
+    for (var i = 0; i < 3; i++)
+    {
+        var obs = ObsSized($@"C:\Data\known-{i}", 1024L * 1024);
+        obs.ContentType = ContentType.UserData;
+        items.Add(new PlanItem { Observation = obs, Action = PlanAction.Keep });
+    }
+
+    for (var i = 0; i < 2; i++)
+    {
+        var obs = ObsSized($@"C:\Data\knownbig-{i}", 300L * 1024 * 1024);
+        obs.ContentType = ContentType.Cache;
+        items.Add(new PlanItem { Observation = obs, Action = PlanAction.ManualReview });
+    }
+
+    for (var i = 0; i < 35; i++)
+    {
+        var obs = ObsSized($@"C:\Data\unknown-{i}", 10L * 1024 * 1024);
+        items.Add(new PlanItem { Observation = obs, Action = PlanAction.ManualReview });
+    }
+
+    var coverage = PlanStats.Compute(items);
+    Check.Equal(603L * 1024 * 1024, coverage.KnownBytes);
+    Check.Equal(350L * 1024 * 1024, coverage.UnknownBytes);
+    Check.True(Math.Abs(coverage.Percent - 63.27) < 0.05, $"覆盖率应约 63.27%，实际 {coverage.Percent:0.00}");
+}
+
 // ---------------------------------------------------------------- helpers
+
+static void ScanWritesNothing()
+{
+    var parent = Path.Combine(Path.GetTempPath(), "sdz-ro-" + Guid.NewGuid().ToString("N"));
+    var root = Path.Combine(parent, "vol");
+    Directory.CreateDirectory(Path.Combine(root, "sub"));
+    File.WriteAllBytes(Path.Combine(root, "a.txt"), new byte[64]);
+    File.WriteAllBytes(Path.Combine(root, "sub", "b.bin"), new byte[128]);
+
+    try
+    {
+        var before = SnapshotTree(parent);
+        new DirectoryScanner().Scan(
+            new[] { new ScanCandidate { Path = root, VolumeId = "ro" } },
+            null,
+            CancellationToken.None);
+        Check.Equal(before, SnapshotTree(parent));
+    }
+    finally
+    {
+        Directory.Delete(parent, recursive: true);
+    }
+}
+
+static void SpecStoreLazyDirectory()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "sdz-lazy-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new SpecStore(dir);
+        Check.False(Directory.Exists(dir), "构造 SpecStore 不应创建目录");
+
+        var spec = store.LoadOrCreate(SampleVolumes());
+        Check.False(Directory.Exists(dir), "只读取规范不应创建目录");
+
+        store.Save(spec);
+        Check.True(Directory.Exists(dir), "保存规范时才按需创建目录");
+        Check.True(File.Exists(store.FilePath));
+    }
+    finally
+    {
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+}
+
+static string SnapshotTree(string path) =>
+    string.Join("\n", Directory
+        .EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories)
+        .OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
 
 static DirectoryObservation Obs(string path, params string[] childNames)
 {
@@ -523,6 +665,8 @@ static DiskSpecification TestSpec(IReadOnlyList<VolumeRecord> volumes)
     SpecStore.Apply(spec, volumes);
     return spec;
 }
+
+static bool IsAscii(string text) => text.All(c => c < 128);
 
 static int CountFiles(string root) =>
     Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Count();
