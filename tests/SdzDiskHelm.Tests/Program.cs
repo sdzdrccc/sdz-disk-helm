@@ -802,11 +802,15 @@ static void InstallerInspection()
         Check.True(rNsisUser.Kind.Contains("用户级"), rNsisUser.Kind);
 
         var userSetup = Path.Combine(dir, "CursorUserSetup-x64-3.24.9.exe");
-        File.WriteAllText(userSetup, "Nullsoft Install System v3");
+        File.WriteAllText(userSetup, "per-user install only");
         var rUser = inspector.Inspect(userSetup);
-        Check.Equal(DriveChoice.NotChangeable, rUser.Choice);
+        Check.Equal(DriveChoice.Unknown, rUser.Choice);
         Check.True(rUser.Kind.Contains("UserSetup"), rUser.Kind);
-        Check.True(rUser.ChangeMethod.Contains("无法更改"), rUser.ChangeMethod);
+
+        var userSetupNsis = Path.Combine(dir, "AppUserSetup-x64.exe");
+        File.WriteAllBytes(userSetupNsis, BuildNsisHeader(new[] { 6, 2, 3 }));
+        var rUserNsis = inspector.Inspect(userSetupNsis);
+        Check.Equal(DriveChoice.GuiSelectable, rUserNsis.Choice);
 
         var unknown = Path.Combine(dir, "mystery.exe");
         File.WriteAllText(unknown, "nothing recognizable here");

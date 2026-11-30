@@ -181,17 +181,9 @@ public sealed class InstallerInspector
     {
         var text = ReadHeadText(path, 8 * 1024 * 1024);
 
-        // 用户级安装包（VS Code / Cursor 这类 UserSetup）固定装到当前用户目录，不提供目录页。
         var fileName = Path.GetFileName(path);
-        if (fileName.Contains("UserSetup", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("per-user install", StringComparison.OrdinalIgnoreCase))
-        {
-            return Classify("用户级安装包（UserSetup）",
-                "固定装到当前用户 %LOCALAPPDATA%\\Programs（C 盘用户目录）",
-                DriveChoice.NotChangeable,
-                "无法更改：用户级安装器不弹目录页，装完在 %LOCALAPPDATA%\\Programs。",
-                "文件名或内容命中 UserSetup / per-user install", path);
-        }
+        var userSetupHint = fileName.Contains("UserSetup", StringComparison.OrdinalIgnoreCase)
+                            || text.Contains("per-user install", StringComparison.OrdinalIgnoreCase);
 
         // 有真实 Inno setup header（CRC 校验通过）时优先按 Inno 判，避免包内捆绑的 NSIS 组件误判。
         var innoHeaderConfirmed = InnoHeaderProbe.HasSetupData(path);
@@ -336,6 +328,15 @@ public sealed class InstallerInspector
                 DriveChoice.GuiSelectable,
                 method,
                 evidence, path);
+        }
+
+        if (userSetupHint)
+        {
+            return Classify("用户级安装包（UserSetup）",
+                "通常装到当前用户 %LOCALAPPDATA%\\Programs（C 盘用户目录）",
+                DriveChoice.Unknown,
+                "用户级安装包，但没识别出安装器类型；向导里若有目录页可直接选 D 盘，静默可试 /D= 或 /DIR=",
+                "命中 UserSetup / per-user install（安装器类型未识别）", path);
         }
 
         if (text.Contains("Squirrel", StringComparison.OrdinalIgnoreCase))
