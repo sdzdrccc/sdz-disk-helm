@@ -57,6 +57,20 @@ public static class NsisHeaderReader
         return ParsePages(archive);
     }
 
+    /// <summary>只判断有没有 NSIS firstheader 签名（不要求头可解析）。</summary>
+    public static bool HasSignature(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return TryLocate(stream, out _);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     internal static bool TryOpen(string path, out NsisArchive archive, out string error)
     {
         archive = new NsisArchive();

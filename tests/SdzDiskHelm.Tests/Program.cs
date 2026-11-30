@@ -814,6 +814,19 @@ static void InstallerInspection()
         Check.True(r5.Kind.Contains("未识别"), r5.Kind);
         Check.Equal(DriveChoice.Unknown, r5.Choice);
 
+        // 英文单词里的 "nsis"（如 consisted）不应误判成 NSIS。
+        var word = Path.Combine(dir, "english.exe");
+        File.WriteAllText(word, "the language consisted of many words");
+        var rWord = inspector.Inspect(word);
+        Check.True(rWord.Kind.Contains("未识别"), rWord.Kind);
+
+        var tauri = Path.Combine(dir, "tauri-installer.exe");
+        File.WriteAllText(tauri,
+            "get_default_install_path targetDir installDir /D= /SILENT installer");
+        var rTauri = inspector.Inspect(tauri);
+        Check.Equal(DriveChoice.GuiSelectable, rTauri.Choice);
+        Check.True(rTauri.Kind.Contains("自定义"), rTauri.Kind);
+
         var missing = inspector.Inspect(Path.Combine(dir, "nope.exe"));
         Check.False(missing.Success, "不存在的文件应失败");
 

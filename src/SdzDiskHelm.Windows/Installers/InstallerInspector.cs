@@ -197,8 +197,23 @@ public sealed class InstallerInspector
         var innoHeaderConfirmed = InnoHeaderProbe.HasSetupData(path);
         var isInno = innoHeaderConfirmed || text.Contains("Inno Setup", StringComparison.OrdinalIgnoreCase);
 
-        if (!isInno && (text.Contains("Nullsoft", StringComparison.OrdinalIgnoreCase)
-                        || text.Contains("NSIS", StringComparison.OrdinalIgnoreCase)))
+        // 自定义套壳安装器（Tauri/Rust 常见）：有目标目录命令和 /D= 支持。
+        if (!isInno
+            && text.Contains("get_default_install_path", StringComparison.OrdinalIgnoreCase)
+            && text.Contains("targetDir", StringComparison.OrdinalIgnoreCase)
+            && text.Contains("installDir", StringComparison.OrdinalIgnoreCase))
+        {
+            return Classify("自定义安装程序（Tauri/Rust）",
+                "由安装界面决定（默认通常是 C:\\Program Files\\产品名）",
+                DriveChoice.GuiSelectable,
+                "自定义安装界面支持指定目标目录，安装时改到 D 盘即可；静默安装可用 /D=D:\\路径",
+                "命中特征：installDir / targetDir 命令 + /D= 静默参数", path);
+        }
+
+        var isNsis = !isInno
+                     && (text.Contains("Nullsoft", StringComparison.OrdinalIgnoreCase)
+                         || NsisHeaderReader.HasSignature(path));
+        if (isNsis)
         {
             var level = ReadExecutionLevel(text);
             var kind = level.Equals("requireAdministrator", StringComparison.OrdinalIgnoreCase)
