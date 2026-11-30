@@ -10,7 +10,9 @@ using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Planning;
 using SdzDiskHelm.Core.Rules;
 using SdzDiskHelm.Windows.Apps;
+using SdzDiskHelm.Windows.Defaults;
 using SdzDiskHelm.Windows.Identification;
+using SdzDiskHelm.Windows.Installers;
 using SdzDiskHelm.Windows.Init;
 using SdzDiskHelm.Windows.Scanning;
 using SdzDiskHelm.Windows.Storage;
@@ -26,6 +28,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly PlanGenerator _planGenerator = new();
     private readonly DirectoryInitializer _initializer = new();
     private readonly InstalledAppReader _installedReader = new();
+    private readonly DefaultLocationProbe _defaultProbe = new();
+    private readonly InstallerInspector _installerInspector = new();
+    private readonly ScanSnapshotStore _snapshotStore = new(ScanSnapshotStore.DefaultPath);
     private readonly List<RulePack> _packs = new();
 
     private List<VolumeRecord> _volumes = new();
@@ -92,10 +97,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ViewMode = mode;
             }
         });
+        ExpandTreeCommand = new RelayCommand(_ => SetTreeExpanded(true));
+        CollapseTreeCommand = new RelayCommand(_ => SetTreeExpanded(false));
+        RefreshDefaultsCommand = new RelayCommand(_ => LoadDefaultLocations());
+        PickInstallerCommand = new RelayCommand(_ => PickInstaller());
+        OpenLocationCommand = new RelayCommand(p => OpenLocation(p as string));
+        OpenStorageSettingsCommand = new RelayCommand(_ => OpenStorageSettings());
+        OpenSelectedPathCommand = new RelayCommand(
+            _ => OpenSelectedPath(),
+            _ => SelectedNode is not null || SelectedItem is not null);
         ClearVolumesCommand = new RelayCommand(_ => SetAllScanVolumes(false));
 
         LoadRules();
         LoadVolumes();
+        LoadDefaultLocations();
+        TryLoadSnapshot();
     }
 
     public ObservableCollection<VolumeCardVm> VolumeCards { get; } = new();
@@ -105,6 +121,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<VolumeFilterVm> VolumeFilters { get; } = new();
     public ObservableCollection<VolumeOptionVm> ScanVolumes { get; } = new();
     public ObservableCollection<DirNodeVm> TreeRoots { get; } = new();
+    public ObservableCollection<DefaultLocationVm> DefaultLocations { get; } = new();
 
     public AsyncRelayCommand ScanCommand { get; }
     public RelayCommand CancelCommand { get; }
@@ -120,6 +137,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand SelectAllVolumesCommand { get; }
     public RelayCommand ConfirmItemCommand { get; }
     public RelayCommand ViewCommand { get; }
+    public RelayCommand ExpandTreeCommand { get; }
+    public RelayCommand CollapseTreeCommand { get; }
+    public RelayCommand RefreshDefaultsCommand { get; }
+    public RelayCommand PickInstallerCommand { get; }
+    public RelayCommand OpenLocationCommand { get; }
+    public RelayCommand OpenStorageSettingsCommand { get; }
+    public RelayCommand OpenSelectedPathCommand { get; }
     public RelayCommand ClearVolumesCommand { get; }
 
     public bool IsScanning
@@ -213,10 +237,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (Set(ref _selectedItem, value))
             {
+                OnPropertyChanged(nameof(ShowDetailPanel));
+                OpenSelectedPathCommand.RaiseCanExecuteChanged();
                 if (value is not null && !ReferenceEquals(SelectedNode?.Item, value))
                 {
                     _selectedNode = null;
                     OnPropertyChanged(nameof(SelectedNode));
+                    OnPropertyChanged(nameof(HasSelectedNode));
                     OnPropertyChanged(nameof(DetailHintText));
                 }
 
@@ -228,6 +255,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
     public bool HasSelection => _selectedItem is not null;
+
+    public bool ShowDetailPanel => _selectedItem is not null || _selectedNode is not null;
+
+    public bool HasSelectedNode => _selectedNode is not null;
 
     public string SpecPath => _specStore.FilePath;
 
@@ -264,8 +295,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         1 => "目录清单",
         2 => "规范矩阵",
-        3 => "导出报告",
-        4 => "设置与关于",
+        3 => "新机规划",
+        4 => "导出报告",
+        5 => "设置与关于",
         _ => "概览",
     };
 
@@ -273,8 +305,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         1 => "按建议类型筛选，选中一行查看七问说明。",
         2 => "定义每块盘允许存放的内容类型；系统盘锁定为只放系统内容。",
-        3 => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
-        4 => "数据位置、规则包状态与版本信息。",
+        3 => "新电脑先改默认保存位置，再让安装与下载落到规范里的数据盘。",
+        4 => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
+        5 => "数据位置、规则包状态与版本信息。",
         _ => "本机固定磁盘的容量概况与扫描入口。",
     };
 
@@ -612,6 +645,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 ? $"扫描已取消：以下方案基于已完成部分（{_observations.Count} 个目录），结果不完整。"
                 : $"扫描完成：{_items.Count} 个目录 · {migrate} 条迁移建议 · {manual} 条待人工确认 · 用时 {seconds:0.0}s";
 
+            SaveSnapshot(selectedVolumes);
+
             ActivePage = 1;
         }
         catch (OperationCanceledException)
@@ -631,6 +666,59 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _cts?.Dispose();
             _cts = null;
         }
+    }
+
+    private void SaveSnapshot(IReadOnlyList<VolumeRecord> scannedVolumes)
+    {
+        try
+        {
+            _snapshotStore.Save(new ScanSnapshot
+            {
+                Meta = _meta ?? new ScanMeta(),
+                Observations = _observations,
+                ScannedVolumeIds = scannedVolumes.Select(v => v.Id).ToList(),
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText += "（扫描结果未能保存）";
+        }
+    }
+
+    private void TryLoadSnapshot()
+    {
+        var snapshot = _snapshotStore.Load();
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        _meta = snapshot.Meta;
+        _observations = snapshot.Observations;
+
+        var scanned = new HashSet<string>(snapshot.ScannedVolumeIds, StringComparer.OrdinalIgnoreCase);
+        foreach (var option in ScanVolumes)
+        {
+            option.SetSilently(scanned.Count == 0 || scanned.Contains(option.Id));
+        }
+
+        OnScanSelectionChanged();
+        ApplyMatches();
+        RecomputePlan(updateStatus: false);
+        HasScanned = true;
+
+        var migrate = _items.Count(i => i.Action == PlanAction.Migrate);
+        var manual = _items.Count(i => i.Action == PlanAction.ManualReview);
+        ScanPercent = _meta.Cancelled ? 0 : 100;
+        IsIncomplete = !_meta.IsComplete;
+        CompletenessText = _meta.IsComplete
+            ? "扫描完整性：完整"
+            : $"扫描完整性：不完整（{_meta.IncompleteReason}）";
+        ScanSummaryText = $"{_items.Count} 个目录 · {migrate} 条迁移建议 · {manual} 条待人工确认";
+        LastScanText = _meta.FinishedAt.ToString("MM-dd HH:mm");
+        StatusText =
+            $"已载入 {snapshot.SavedAt:MM-dd HH:mm} 保存的扫描结果（{_observations.Count} 个目录）；" +
+            "磁盘内容可能已变化，可点“开始扫描”刷新。";
     }
 
     private void ApplyMatches()
@@ -787,6 +875,99 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             Aggregate(root, 0);
         }
+
+        foreach (var root in TreeRoots)
+        {
+            AddExpanders(root);
+        }
+    }
+
+    private static void AddExpanders(DirNodeVm node)
+    {
+        if (!node.IsPlaceholder && node.Item is not null && node.Children.Count == 0)
+        {
+            node.Children.Add(new DirNodeVm("…", node.FullPath, isLazy: true, isPlaceholder: true));
+        }
+
+        foreach (var child in node.Children)
+        {
+            AddExpanders(child);
+        }
+    }
+
+    /// <summary>按需展开：只枚举直属子目录，不统计大小；同一节点只读取一次。</summary>
+    public async void EnsureChildrenLoaded(DirNodeVm node)
+    {
+        if (node.IsPlaceholder || node.ChildrenLoaded)
+        {
+            return;
+        }
+
+        node.ChildrenLoaded = true;
+
+        if (node.Children.Any(c => !c.IsPlaceholder))
+        {
+            return;
+        }
+
+        if (node.Children.Count == 1 && node.Children[0].IsPlaceholder)
+        {
+            node.Children.Clear();
+        }
+
+        try
+        {
+            var result = await Task.Run(() => DirectoryPreview.ListChildDirectories(node.FullPath));
+
+            if (result.Denied)
+            {
+                node.Children.Add(new DirNodeVm("（无权限读取）", node.FullPath, isLazy: true, isPlaceholder: true));
+                return;
+            }
+
+            if (result.Directories.Count == 0)
+            {
+                node.Children.Add(new DirNodeVm("（空文件夹）", node.FullPath, isLazy: true, isPlaceholder: true));
+                return;
+            }
+
+            foreach (var directory in result.Directories)
+            {
+                var child = new DirNodeVm(System.IO.Path.GetFileName(directory), directory, isLazy: true);
+                child.Children.Add(new DirNodeVm("…", directory, isLazy: true, isPlaceholder: true));
+                node.Children.Add(child);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            node.Children.Add(new DirNodeVm("（读取失败）", node.FullPath, isLazy: true, isPlaceholder: true));
+        }
+    }
+
+    private void OpenSelectedPath()
+    {
+        var path = SelectedNode?.FullPath ?? SelectedItem?.Observation.Path;
+        if (path is { Length: > 0 })
+        {
+            OpenLocation(path);
+        }
+    }
+
+    private void SetTreeExpanded(bool expanded)
+    {
+        foreach (var root in TreeRoots)
+        {
+            SetNodeExpanded(root, expanded);
+        }
+    }
+
+    private static void SetNodeExpanded(DirNodeVm node, bool expanded)
+    {
+        node.IsExpanded = expanded && node.Children.Any(c => !c.IsPlaceholder);
+        foreach (var child in node.Children)
+        {
+            SetNodeExpanded(child, expanded);
+        }
     }
 
     private static (long Bytes, int Count) Aggregate(DirNodeVm node, int depth)
@@ -802,7 +983,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         node.SetTotals(bytes, count);
-        node.IsExpanded = depth <= 1 || node.Children.Count == 1;
+        node.IsExpanded = depth <= 2 || node.Children.Count == 1;
 
         if (node.Children.Count > 1)
         {
@@ -986,6 +1167,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (Set(ref _selectedNode, value))
             {
                 OnPropertyChanged(nameof(DetailHintText));
+                OnPropertyChanged(nameof(ShowDetailPanel));
+                OnPropertyChanged(nameof(HasSelectedNode));
+                OpenSelectedPathCommand.RaiseCanExecuteChanged();
             }
         }
     }
@@ -997,6 +1181,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void SelectNode(DirNodeVm? node)
     {
         SelectedNode = node;
+
+        // 点击目录即展开：只展开、不折叠，折叠交给箭头或“折叠全部”。
+        if (node is not null && node.Children.Any(c => !c.IsPlaceholder))
+        {
+            node.IsExpanded = true;
+        }
+
         SelectedItem = node?.Item;
         OnPropertyChanged(nameof(DetailHintText));
     }
@@ -1085,6 +1276,225 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             MessageBox.Show("无法打开数据目录：" + ex.Message, "打开目录",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private string _installerFileName = "";
+    private string _installerKindText = "";
+    private string _installerLocationText = "";
+    private string _installerMethodText = "";
+    private string _installerInstalledText = "";
+    private bool _showGuiChoose;
+    private bool _showCliOnly;
+    private bool _showCannotChoose;
+    private bool _showUnknownChoose;
+    private string _installerDetailText = "";
+    private bool _hasInstallerAnalysis;
+
+    public string InstallerFileName
+    {
+        get => _installerFileName;
+        private set => Set(ref _installerFileName, value);
+    }
+
+    public string InstallerKindText
+    {
+        get => _installerKindText;
+        private set => Set(ref _installerKindText, value);
+    }
+
+    public string InstallerLocationText
+    {
+        get => _installerLocationText;
+        private set => Set(ref _installerLocationText, value);
+    }
+
+    public string InstallerMethodText
+    {
+        get => _installerMethodText;
+        private set => Set(ref _installerMethodText, value);
+    }
+
+    /// <summary>本机已安装记录里的真实位置（确定答案，不依赖安装包判型）。</summary>
+    public string InstallerInstalledText
+    {
+        get => _installerInstalledText;
+        private set => Set(ref _installerInstalledText, value);
+    }
+
+    public bool ShowGuiChoose
+    {
+        get => _showGuiChoose;
+        private set => Set(ref _showGuiChoose, value);
+    }
+
+    public bool ShowCliOnly
+    {
+        get => _showCliOnly;
+        private set => Set(ref _showCliOnly, value);
+    }
+
+    public bool ShowCannotChoose
+    {
+        get => _showCannotChoose;
+        private set => Set(ref _showCannotChoose, value);
+    }
+
+    public bool ShowUnknownChoose
+    {
+        get => _showUnknownChoose;
+        private set => Set(ref _showUnknownChoose, value);
+    }
+
+    public string InstallerDetailText
+    {
+        get => _installerDetailText;
+        private set => Set(ref _installerDetailText, value);
+    }
+
+    public bool HasInstallerAnalysis
+    {
+        get => _hasInstallerAnalysis;
+        private set => Set(ref _hasInstallerAnalysis, value);
+    }
+
+    private void PickInstaller()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择安装包",
+            Filter = "安装包 (*.exe;*.msi;*.msix;*.appx)|*.exe;*.msi;*.msix;*.appx|所有文件 (*.*)|*.*",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        AnalyzeInstaller(dialog.FileName);
+    }
+
+    public void NotifyUnsupportedDrop() =>
+        StatusText = "只支持 exe / msi / msix / appx 安装包。";
+
+    public void AnalyzeInstaller(string path)
+    {
+        var analysis = _installerInspector.Inspect(path);
+        InstallerFileName = System.IO.Path.GetFileName(analysis.FilePath);
+        InstallerKindText = analysis.Kind;
+        InstallerLocationText = analysis.DefaultLocation;
+        InstallerMethodText = analysis.ChangeMethod;
+        ShowGuiChoose = analysis.Choice == DriveChoice.GuiSelectable;
+        ShowCliOnly = analysis.Choice == DriveChoice.CommandLineOnly;
+        ShowCannotChoose = analysis.Choice == DriveChoice.NotChangeable;
+        ShowUnknownChoose = analysis.Choice == DriveChoice.Unknown;
+        InstallerDetailText = analysis.Detail;
+
+        var match = analysis.Success
+            ? InstalledAppMatcher.Find(path, analysis.ProductName, _installedReader.Read())
+            : null;
+        InstallerInstalledText = analysis.Success
+            ? DescribeInstalled(match)
+            : "";
+
+        HasInstallerAnalysis = analysis.Success;
+        StatusText = analysis.Success
+            ? $"安装包分析完成：{analysis.Kind}"
+            : "安装包分析失败：" + analysis.Detail;
+    }
+
+    private static string DescribeInstalled(InstalledAppMatch? match)
+    {
+        if (match is null)
+        {
+            return "本机未找到同名安装记录（可能还没装过，或记录名与包名不同）";
+        }
+
+        var app = match.App;
+        if (string.IsNullOrWhiteSpace(app.InstallLocation))
+        {
+            return $"已安装：{app.DisplayName}（卸载记录里没写位置）";
+        }
+
+        var root = System.IO.Path.GetPathRoot(app.InstallLocation) ?? "";
+        var where = root.StartsWith("C:", StringComparison.OrdinalIgnoreCase)
+            ? "，在系统盘"
+            : "，不在系统盘";
+        return $"已安装：{app.DisplayName} → {app.InstallLocation}{where}";
+    }
+
+    private void LoadDefaultLocations()
+    {
+        DefaultLocations.Clear();
+        try
+        {
+            foreach (var item in _defaultProbe.Probe())
+            {
+                DefaultLocations.Add(new DefaultLocationVm(item));
+            }
+
+            OnPropertyChanged(nameof(DefaultSummaryText));
+        }
+        catch (Exception ex)
+        {
+            StatusText = "默认位置检测失败：" + ex.Message;
+        }
+    }
+
+    public string DefaultSummaryText
+    {
+        get
+        {
+            if (DefaultLocations.Count == 0)
+            {
+                return "没有检测到可读取的默认位置。";
+            }
+
+            var onSystem = DefaultLocations.Count(v => v.Exists && v.IsOnSystemDrive);
+            return onSystem == 0
+                ? $"已检测 {DefaultLocations.Count} 处默认位置，均不在系统盘。"
+                : $"已检测 {DefaultLocations.Count} 处默认位置，其中 {onSystem} 处仍在系统盘。";
+        }
+    }
+
+    private void OpenLocation(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            MessageBox.Show("该位置当前不可访问。", "打开位置", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{path}\"",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("无法打开位置：" + ex.Message, "打开位置", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OpenStorageSettings()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "ms-settings:savelocations",
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                "无法打开系统设置，请手动打开：设置 → 系统 → 存储 → 高级存储设置 → 新内容的保存位置。\n" + ex.Message,
+                "打开设置", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 

@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
     <ProjectReference Include="..\SdzDiskHelm.Core\SdzDiskHelm.Core.csproj" />
   </ItemGroup>
 

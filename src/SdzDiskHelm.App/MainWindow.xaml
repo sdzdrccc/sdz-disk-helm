@@ -7,7 +7,7 @@
         mc:Ignorable="d"
         Title="Sdz Disk Helm · 磁盘治理"
         Icon="Assets/app.ico"
-        Width="1200" Height="690" MinWidth="1040" MinHeight="640"
+        Width="1200" Height="900" MinWidth="1040" MinHeight="700"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBg}"
         FontFamily="Microsoft YaHei UI, Segoe UI"
@@ -71,9 +71,18 @@
                         </StackPanel>
                     </RadioButton>
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
-                                 AutomationProperties.AutomationId="NavExport"
+                                 AutomationProperties.AutomationId="NavNewPc"
                                  Command="{Binding NavigateCommand}" CommandParameter="3"
                                  IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=3}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8A5;" Style="{StaticResource NavGlyph}" />
+                            <TextBlock Text="新机规划" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
+                                 AutomationProperties.AutomationId="NavExport"
+                                 Command="{Binding NavigateCommand}" CommandParameter="4"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=4}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE896;" Style="{StaticResource NavGlyph}" />
                             <TextBlock Text="导出报告" VerticalAlignment="Center" />
@@ -83,8 +92,8 @@
                     <TextBlock Text="其他" Style="{StaticResource NavGroup}" />
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
                                  AutomationProperties.AutomationId="NavAbout"
-                                 Command="{Binding NavigateCommand}" CommandParameter="4"
-                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=4}">
+                                 Command="{Binding NavigateCommand}" CommandParameter="5"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=5}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE713;" Style="{StaticResource NavGlyph}" />
                             <TextBlock Text="设置与关于" VerticalAlignment="Center" />
@@ -376,11 +385,21 @@
                                          Command="{Binding ViewCommand}" CommandParameter="1"
                                          IsChecked="{Binding ViewMode, Converter={StaticResource PageIs}, ConverterParameter=1}"
                                          Content="列表" />
-                            <CheckBox Style="{StaticResource SelectChip}" Margin="0,0,14,0"
+                            <CheckBox Style="{StaticResource SelectChip}" Margin="0,0,10,0"
                                       AutomationProperties.AutomationId="ShowHiddenChip"
                                       IsChecked="{Binding ShowHiddenFolders, Mode=TwoWay}"
                                       Content="显示 .目录"
                                       ToolTip="勾选后显示以 . 开头的隐藏目录，并置顶排列" />
+                            <Button Content="展开全部" Style="{StaticResource GhostButton}" Padding="8,3"
+                                    FontSize="11" Margin="0,0,6,0"
+                                    AutomationProperties.AutomationId="ExpandTreeButton"
+                                    Visibility="{Binding IsListView, Converter={StaticResource InvBoolToVis}}"
+                                    Command="{Binding ExpandTreeCommand}" />
+                            <Button Content="折叠全部" Style="{StaticResource GhostButton}" Padding="8,3"
+                                    FontSize="11" Margin="0,0,10,0"
+                                    AutomationProperties.AutomationId="CollapseTreeButton"
+                                    Visibility="{Binding IsListView, Converter={StaticResource InvBoolToVis}}"
+                                    Command="{Binding CollapseTreeCommand}" />
                             <TextBlock Text="磁盘" Style="{StaticResource StatLabel}" VerticalAlignment="Center"
                                        Margin="0,0,7,0" />
                             <ComboBox ItemsSource="{Binding VolumeFilters}" DisplayMemberPath="Label"
@@ -423,6 +442,10 @@
                                 </Style>
                             </TreeView.ItemContainerStyle>
                             <TreeView.Resources>
+                                <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#EAF0FF" />
+                                <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#1B2333" />
+                                <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#EAF0FF" />
+                                <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#1B2333" />
                                 <HierarchicalDataTemplate DataType="{x:Type vm:DirNodeVm}" ItemsSource="{Binding Children}">
                                     <Grid Height="26" ToolTip="{Binding Tip}" AutomationProperties.Name="{Binding Name}">
                                         <Grid.ColumnDefinitions>
@@ -564,13 +587,20 @@
                     </Border>
 
                     <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,10,0,0" Padding="16,10"
-                            Height="176">
+                            Height="176" Visibility="{Binding ShowDetailPanel, Converter={StaticResource BoolToVis}}">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <Grid>
-                            <TextBlock Text="{Binding DetailHintText}"
-                                       Style="{StaticResource SubText}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       TextWrapping="Wrap" MaxWidth="640"
-                                       Visibility="{Binding HasSelection, Converter={StaticResource InvBoolToVis}}" />
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Visibility="{Binding HasSelection, Converter={StaticResource InvBoolToVis}}">
+                                <TextBlock Text="{Binding DetailHintText}"
+                                           Style="{StaticResource SubText}" HorizontalAlignment="Center"
+                                           TextWrapping="Wrap" MaxWidth="640" />
+                                <Button Content="在资源管理器中打开" Style="{StaticResource GhostButton}"
+                                        Margin="0,10,0,0" HorizontalAlignment="Center" Padding="10,3" FontSize="11.5"
+                                        AutomationProperties.AutomationId="OpenSelectedPathButton"
+                                        Visibility="{Binding HasSelectedNode, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding OpenSelectedPathCommand}" />
+                            </StackPanel>
 
                             <StackPanel Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
                                 <Grid>
@@ -771,8 +801,208 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- 导出报告 -->
+                <!-- 新机规划 -->
                 <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=3}">
+                    <ScrollViewer AutomationProperties.AutomationId="NewPcScroll"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+
+                            <Border Style="{StaticResource Card}" Padding="18,16">
+                                <StackPanel>
+                                    <TextBlock Text="第一步：先定磁盘规范" Style="{StaticResource H2}" />
+                                    <TextBlock Text="决定每块盘允许放什么内容，后面的默认位置才有目标可指。系统盘只放系统内容，应用、缓存、数据按规范落到数据盘。"
+                                               Style="{StaticResource SubText}" Margin="0,4,0,12" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="去规范矩阵" Style="{StaticResource PrimaryButton}"
+                                                Command="{Binding NavigateCommand}" CommandParameter="2" />
+                                        <Button Content="创建规范空目录…" Style="{StaticResource GhostButton}"
+                                                Margin="8,0,0,0" Command="{Binding InitCommand}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="第二步：改掉默认写 C 盘的位置" Style="{StaticResource H2}" />
+                                    <TextBlock Text="{Binding DefaultSummaryText}" Style="{StaticResource SubText}"
+                                               Margin="0,4,0,12" TextWrapping="Wrap" />
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                        <Button Content="打开 Windows 存储设置" Style="{StaticResource GhostButton}"
+                                                AutomationProperties.AutomationId="OpenStorageSettingsButton"
+                                                Command="{Binding OpenStorageSettingsCommand}" />
+                                        <Button Content="重新检测" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                                Command="{Binding RefreshDefaultsCommand}" />
+                                    </StackPanel>
+
+                                    <ItemsControl ItemsSource="{Binding DefaultLocations}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border BorderBrush="#F0F3F9" BorderThickness="0,0,0,1" Padding="0,7">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="78" />
+                                                            <ColumnDefinition Width="160" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="92" />
+                                                            <ColumnDefinition Width="56" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Category}" FontSize="10.5"
+                                                                   Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12"
+                                                                   FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis" Margin="0,0,8,0"
+                                                                   ToolTip="{Binding Name}" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding DisplayPath}" FontSize="11.5"
+                                                                   Foreground="{StaticResource TextSub}" TextTrimming="CharacterEllipsis"
+                                                                   ToolTip="{Binding Hint}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                                        <StackPanel Grid.Column="3" VerticalAlignment="Center">
+                                                            <TextBlock Text="在系统盘" FontSize="11"
+                                                                       Foreground="{StaticResource Danger}"
+                                                                       Visibility="{Binding ShowOnSystem, Converter={StaticResource BoolToVis}}" />
+                                                            <TextBlock Text="不在系统盘" FontSize="11"
+                                                                       Foreground="{StaticResource Ok}"
+                                                                       Visibility="{Binding ShowOffSystem, Converter={StaticResource BoolToVis}}" />
+                                                            <TextBlock Text="未检测到" FontSize="11"
+                                                                       Foreground="{StaticResource TextFaint}"
+                                                                       Visibility="{Binding ShowMissing, Converter={StaticResource BoolToVis}}" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="4" Content="打开" Style="{StaticResource GhostButton}"
+                                                                Padding="8,2" FontSize="11" VerticalAlignment="Center"
+                                                                Visibility="{Binding Exists, Converter={StaticResource BoolToVis}}"
+                                                                Command="{Binding DataContext.OpenLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding Path}" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,10,0,0"
+                                    AllowDrop="True" DragOver="OnInstallerDragOver" Drop="OnInstallerDrop">
+                                <StackPanel>
+                                    <TextBlock Text="安装包检查：这个包会装到哪" Style="{StaticResource H2}" />
+                                    <TextBlock Text="选一个安装包，离线判断它默认装到系统盘还是可以选择其他盘。只读文件，不执行安装包。"
+                                               Style="{StaticResource SubText}" Margin="0,4,0,12" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="选择安装包…" Style="{StaticResource GhostButton}"
+                                                AutomationProperties.AutomationId="PickInstallerButton"
+                                                Command="{Binding PickInstallerCommand}" />
+                                        <TextBlock Text="也可以把安装包直接拖到这张卡片上" Style="{StaticResource SubText}"
+                                                   FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                    </StackPanel>
+
+                                    <StackPanel Margin="0,12,0,0"
+                                                Visibility="{Binding HasInstallerAnalysis, Converter={StaticResource BoolToVis}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="92" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <TextBlock Grid.Row="0" Text="文件" Style="{StaticResource StatLabel}" Margin="0,0,0,6" />
+                                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding InstallerFileName}" FontSize="11.5"
+                                                       Margin="0,0,0,6" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Row="1" Text="类型" Style="{StaticResource StatLabel}" Margin="0,0,0,6" />
+                                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding InstallerKindText}" FontSize="11.5"
+                                                       Margin="0,0,0,6" />
+                                            <TextBlock Grid.Row="2" Text="默认位置" Style="{StaticResource StatLabel}" Margin="0,0,0,6" />
+                                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding InstallerLocationText}" FontSize="11.5"
+                                                       Margin="0,0,0,6" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Row="3" Text="能否改盘" Style="{StaticResource StatLabel}" Margin="0,0,0,6" />
+                                            <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
+                                                <TextBlock Text="能在安装界面里选盘" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Ok}"
+                                                           Visibility="{Binding ShowGuiChoose, Converter={StaticResource BoolToVis}}" />
+                                                <TextBlock Text="只能命令行改盘" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Warn}"
+                                                           Visibility="{Binding ShowCliOnly, Converter={StaticResource BoolToVis}}" />
+                                                <TextBlock Text="不能改盘" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Danger}"
+                                                           Visibility="{Binding ShowCannotChoose, Converter={StaticResource BoolToVis}}" />
+                                                <TextBlock Text="不确定" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextSub}"
+                                                           Visibility="{Binding ShowUnknownChoose, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Row="4" Text="怎么改" Style="{StaticResource StatLabel}" Margin="0,0,0,6" />
+                                            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding InstallerMethodText}" FontSize="11.5"
+                                                       Margin="0,0,0,6" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Row="5" Text="依据" Style="{StaticResource StatLabel}" Margin="0,0,0,6" />
+                                            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding InstallerDetailText}" FontSize="11"
+                                                       Foreground="{StaticResource TextSub}" Margin="0,0,0,6" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Row="6" Text="本机已装" Style="{StaticResource StatLabel}" />
+                                            <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding InstallerInstalledText}" FontSize="11"
+                                                       Foreground="{StaticResource TextSub}" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="第三步：常见应用的下载与安装位置" Style="{StaticResource H2}" />
+                                    <TextBlock Text="这些应用默认会把下载或数据放在系统盘，按下面的入口改成数据盘。本页只做指引，不会代替你修改。"
+                                               Style="{StaticResource SubText}" Margin="0,4,0,10" TextWrapping="Wrap" />
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="150" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <TextBlock Grid.Row="0" Text="Edge / Chrome" FontSize="12" Margin="0,0,0,7" />
+                                        <TextBlock Grid.Row="0" Grid.Column="1" Text="设置 → 下载内容 → 位置，改成数据盘的下载目录"
+                                                   Style="{StaticResource SubText}" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="1" Text="微信" FontSize="12" Margin="0,0,0,7" />
+                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="设置 → 文件管理 → 文件存储位置 → 更改（重启后生效）"
+                                                   Style="{StaticResource SubText}" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="2" Text="QQ" FontSize="12" Margin="0,0,0,7" />
+                                        <TextBlock Grid.Row="2" Grid.Column="1" Text="设置 → 基本设置 → 文件管理 → 更改保存路径"
+                                                   Style="{StaticResource SubText}" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="3" Text="Steam" FontSize="12" Margin="0,0,0,7" />
+                                        <TextBlock Grid.Row="3" Grid.Column="1" Text="设置 → 存储空间 → 添加库文件夹到数据盘，安装时选择该库"
+                                                   Style="{StaticResource SubText}" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="4" Text="迅雷 / 百度网盘" FontSize="12" Margin="0,0,0,7" />
+                                        <TextBlock Grid.Row="4" Grid.Column="1" Text="设置 → 下载目录 / 传输 → 下载位置，改为数据盘"
+                                                   Style="{StaticResource SubText}" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="5" Text="新应用安装位置" FontSize="12" Margin="0,0,0,7" />
+                                        <TextBlock Grid.Row="5" Grid.Column="1" Text="第二步里的“Windows 存储设置” → 新内容保存位置 → 新应用保存到数据盘"
+                                                   Style="{StaticResource SubText}" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="6" Text="桌面 / 文档 / 图片" FontSize="12" />
+                                        <TextBlock Grid.Row="6" Grid.Column="1" Text="在资源管理器里右键文件夹 → 属性 → 位置 → 移动"
+                                                   Style="{StaticResource SubText}" TextWrapping="Wrap" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="本页只做检测和指引，不修改任何系统或应用设置；所有改动都由你在系统设置或应用设置里完成。"
+                                       Style="{StaticResource SubText}" FontSize="11" Margin="2,10,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- 导出报告 -->
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=4}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -822,7 +1052,7 @@
                 </Grid>
 
                 <!-- 设置与关于 -->
-                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=4}">
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=5}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />

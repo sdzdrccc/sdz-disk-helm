@@ -5,7 +5,9 @@ using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Planning;
 using SdzDiskHelm.Core.Rules;
 using SdzDiskHelm.Windows.Identification;
+using SdzDiskHelm.Windows.Defaults;
 using SdzDiskHelm.Windows.Init;
+using SdzDiskHelm.Windows.Installers;
 using SdzDiskHelm.Windows.Scanning;
 using SdzDiskHelm.Windows.Storage;
 using SdzDiskHelm.Windows.Volumes;
@@ -29,6 +31,13 @@ var tests = new List<(string Name, Action Body)>
     ("方案精简：大项阈值、Top N 与折叠统计", PlanCompaction),
     ("覆盖率：按体积统计已识别与未知", PlanCoverage),
     ("目录识别：位置、签名、exe 元数据与已装应用", DirectoryDescriptions),
+    ("默认位置探测：系统文件夹可读", DefaultLocationsProbe),
+    ("扫描快照：保存与载入往返", ScanSnapshotRoundTrip),
+    ("安装包检查：类型识别与改盘判断", InstallerInspection),
+    ("安装包匹配：本机已安装记录", InstalledAppMatching),
+    ("Inno 头指纹：CRC 校验通过才算", InnoHeaderDetection),
+    ("NSIS 页面表：标准目录页/自定义页/无目录页", NsisPageTable),
+    ("NSIS 自定义界面：路径控件识别", NsisXmlPathPicker),
 };
 
 var failed = 0;
@@ -674,6 +683,328 @@ static void DirectoryDescriptions()
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+}
+
+static void DefaultLocationsProbe()
+{
+    var items = new DefaultLocationProbe().Probe();
+    Check.True(items.Count >= 4, $"至少应探测到 4 处默认位置，实际 {items.Count}");
+    Check.True(items.All(i => i.Name.Length > 0 && i.Category.Length > 0), "每项都应有名称与分类");
+    Check.True(items.Any(i => i.Name == "下载"), "应包含下载文件夹");
+
+    var onSystem = items.Count(i => i.Exists && i.IsOnSystemDrive);
+    var offSystem = items.Count(i => i.Exists && !i.IsOnSystemDrive);
+    Check.Equal(items.Count(i => i.Exists), onSystem + offSystem);
+}
+
+static void ScanSnapshotRoundTrip()
+{
+    var file = Path.Combine(Path.GetTempPath(), "sdz-snap-" + Guid.NewGuid().ToString("N") + ".json");
+    var store = new ScanSnapshotStore(file);
+    Check.True(store.Load() is null, "初始不应有快照");
+
+    try
+    {
+        var obs = ObsSized(@"C:\Data\App", 123L * 1024 * 1024, "aaa", "bbb");
+        obs.VolumeId = "vol-c";
+        obs.ContentType = ContentType.UserData;
+        obs.Confidence = Confidence.Probable;
+        obs.AppName = "示例应用";
+
+        store.Save(new ScanSnapshot
+        {
+            Meta = new ScanMeta
+            {
+                StartedAt = DateTimeOffset.Now.AddSeconds(-10),
+                FinishedAt = DateTimeOffset.Now,
+                CandidatesTotal = 5,
+                CandidatesCompleted = 5,
+            },
+            Observations = new List<DirectoryObservation> { obs },
+            ScannedVolumeIds = new List<string> { "vol-c" },
+        });
+
+        var loaded = store.Load();
+        Check.True(loaded is not null, "应能载入快照");
+        Check.Equal(1, loaded!.Observations.Count);
+        Check.Equal(@"C:\Data\App", loaded.Observations[0].Path);
+        Check.Equal(2, loaded.Observations[0].ChildNames.Count);
+        Check.Equal("示例应用", loaded.Observations[0].AppName);
+        Check.Equal(ContentType.UserData, loaded.Observations[0].ContentType);
+        Check.Equal(5, loaded.Meta.CandidatesTotal);
+        Check.Equal(1, loaded.ScannedVolumeIds.Count);
+        Check.True(loaded.SavedAt != default, "保存时应记录保存时间");
+    }
+    finally
+    {
+        if (File.Exists(file))
+        {
+            File.Delete(file);
+        }
+    }
+}
+
+static void InstallerInspection()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "sdz-inst-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    var inspector = new InstallerInspector();
+
+    try
+    {
+        var inno = Path.Combine(dir, "setup-inno.exe");
+        File.WriteAllText(inno, "prefix Inno Setup Setup Data SelectDirLabel suffix");
+        var r1 = inspector.Inspect(inno);
+        Check.True(r1.Success, "应能读取 exe");
+        Check.True(r1.Kind.Contains("Inno"), r1.Kind);
+        Check.Equal(DriveChoice.GuiSelectable, r1.Choice);
+        Check.True(r1.ChangeMethod.Contains("选择目标位置"), r1.ChangeMethod);
+
+        var userInno = Path.Combine(dir, "setup-inno-user.exe");
+        File.WriteAllText(userInno,
+            "Inno Setup Setup Data (6.1.0) (u) <requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\" />");
+        var rInnoUser = inspector.Inspect(userInno);
+        Check.Equal(DriveChoice.GuiSelectable, rInnoUser.Choice);
+        Check.True(rInnoUser.Kind.Contains("用户级"), rInnoUser.Kind);
+
+        var nsis = Path.Combine(dir, "setup-nsis.exe");
+        File.WriteAllText(nsis, "Nullsoft Install System v3");
+        var r2 = inspector.Inspect(nsis);
+        Check.True(r2.Kind.Contains("NSIS"), r2.Kind);
+        Check.Equal(DriveChoice.Unknown, r2.Choice);
+        Check.True(r2.ChangeMethod.Contains("以安装向导为准"), r2.ChangeMethod);
+
+        var squirrel = Path.Combine(dir, "setup-squirrel.exe");
+        File.WriteAllText(squirrel, "Squirrel.Windows Update.exe");
+        var r3 = inspector.Inspect(squirrel);
+        Check.Equal(DriveChoice.NotChangeable, r3.Choice);
+        Check.True(r3.ChangeMethod.Contains("无法更改"), r3.ChangeMethod);
+
+        var msix = Path.Combine(dir, "app.msix");
+        File.WriteAllText(msix, "PK");
+        var r4 = inspector.Inspect(msix);
+        Check.True(r4.Kind.Contains("MSIX"), r4.Kind);
+        Check.Equal(DriveChoice.NotChangeable, r4.Choice);
+
+        var adminNsis = Path.Combine(dir, "setup-admin.exe");
+        File.WriteAllText(adminNsis,
+            "Nullsoft Install System v3 <requestedExecutionLevel level=\"requireAdministrator\" uiAccess=\"false\" />");
+        var rAdmin = inspector.Inspect(adminNsis);
+        Check.Equal(DriveChoice.Unknown, rAdmin.Choice);
+        Check.True(rAdmin.Kind.Contains("机器级"), rAdmin.Kind);
+
+        var userNsis = Path.Combine(dir, "setup-user.exe");
+        File.WriteAllText(userNsis,
+            "Nullsoft Install System v3 <requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\" />");
+        var rNsisUser = inspector.Inspect(userNsis);
+        Check.Equal(DriveChoice.Unknown, rNsisUser.Choice);
+        Check.True(rNsisUser.Kind.Contains("用户级"), rNsisUser.Kind);
+
+        var userSetup = Path.Combine(dir, "CursorUserSetup-x64-3.24.9.exe");
+        File.WriteAllText(userSetup, "Nullsoft Install System v3");
+        var rUser = inspector.Inspect(userSetup);
+        Check.Equal(DriveChoice.NotChangeable, rUser.Choice);
+        Check.True(rUser.Kind.Contains("UserSetup"), rUser.Kind);
+        Check.True(rUser.ChangeMethod.Contains("无法更改"), rUser.ChangeMethod);
+
+        var unknown = Path.Combine(dir, "mystery.exe");
+        File.WriteAllText(unknown, "nothing recognizable here");
+        var r5 = inspector.Inspect(unknown);
+        Check.True(r5.Kind.Contains("未识别"), r5.Kind);
+        Check.Equal(DriveChoice.Unknown, r5.Choice);
+
+        var missing = inspector.Inspect(Path.Combine(dir, "nope.exe"));
+        Check.False(missing.Success, "不存在的文件应失败");
+
+        Check.True(InstallerInspector.IsInstallerFile("setup.exe"));
+        Check.True(InstallerInspector.IsInstallerFile("a.msi"));
+        Check.True(InstallerInspector.IsInstallerFile("b.MSIX"));
+        Check.False(InstallerInspector.IsInstallerFile("notes.txt"));
+        Check.False(InstallerInspector.IsInstallerFile("folder.zip"));
+    }
+    finally
+    {
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+}
+
+static void InstalledAppMatching()
+{
+    var apps = new List<ApplicationInfo>
+    {
+        new() { Id = "a", DisplayName = "aDrive", InstallLocation = "D:\\zxc\\aDrive" },
+        new() { Id = "b", DisplayName = "Quickwork", InstallLocation = "C:\\Users\\x\\AppData\\Local\\Programs\\quickwork" },
+        new() { Id = "c", DisplayName = "Cursor", InstallLocation = "C:\\Users\\x\\AppData\\Local\\Programs\\cursor" },
+        new() { Id = "d", DisplayName = "BitComet 2.12", InstallLocation = "C:\\Program Files\\BitComet" },
+    };
+
+    var adrive = InstalledAppMatcher.Find("C:\\dl\\ADrive_Setup.exe", "", apps);
+    Check.True(adrive is not null && adrive.App.DisplayName == "aDrive", "应匹配 aDrive");
+
+    var quick = InstalledAppMatcher.Find("C:\\dl\\quickwork-1.2.3-setup.exe", "", apps);
+    Check.True(quick is not null && quick.App.DisplayName == "Quickwork", "应匹配 Quickwork");
+
+    var cursor = InstalledAppMatcher.Find("C:\\dl\\CursorUserSetup-x64-3.24.9.exe", "", apps);
+    Check.True(cursor is not null && cursor.App.DisplayName == "Cursor", "应匹配 Cursor");
+
+    var bitcomet = InstalledAppMatcher.Find("C:\\dl\\setup.exe", "BitComet", apps);
+    Check.True(bitcomet is not null && bitcomet.App.DisplayName.StartsWith("BitComet"), "应按产名匹配");
+
+    var none = InstalledAppMatcher.Find("C:\\dl\\random-tool.exe", "", apps);
+    Check.True(none is null, "无关文件不应匹配");
+
+    var noise = InstalledAppMatcher.Find("C:\\dl\\setup.exe", "Nullsoft Install System", apps);
+    Check.True(noise is null, "setup/NSIS 这类通用名不应匹配");
+}
+
+static void InnoHeaderDetection()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "sdz-inno-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    try
+    {
+        var signature = Encoding.ASCII.GetBytes("Inno Setup Setup Data (6.1.0) (u)");
+        var header = new byte[64];
+        signature.CopyTo(header, 0);
+
+        var size = 128u;
+        var body = new byte[size];
+        var payload = new byte[73 + size];
+        header.CopyTo(payload, 0);
+        payload[64] = 0; // expected CRC 占位
+        BitConverter.GetBytes(size).CopyTo(payload, 68);
+        payload[72] = 1;
+        var crc = Crc32(payload, 68, 5);
+        BitConverter.GetBytes(crc).CopyTo(payload, 64);
+        body.CopyTo(payload, 73);
+
+        var good = Path.Combine(dir, "good.exe");
+        File.WriteAllBytes(good, payload);
+        Check.True(InnoHeaderProbe.HasSetupData(good), "CRC 正确时应识别为 Inno");
+
+        var bad = Path.Combine(dir, "bad.exe");
+        var broken = (byte[])payload.Clone();
+        broken[64] ^= 0xFF;
+        File.WriteAllBytes(bad, broken);
+        Check.False(InnoHeaderProbe.HasSetupData(bad), "CRC 错误时不应识别");
+
+        var nsis = Path.Combine(dir, "nsis.exe");
+        File.WriteAllText(nsis, "Nullsoft Install System v3");
+        Check.False(InnoHeaderProbe.HasSetupData(nsis), "NSIS 文件不应识别为 Inno");
+    }
+    finally
+    {
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    static uint Crc32(byte[] buffer, int offset, int count)
+    {
+        var crc = 0xFFFFFFFFu;
+        for (var i = 0; i < count; i++)
+        {
+            crc ^= buffer[offset + i];
+            for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc & 1) != 0 ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
+            }
+        }
+
+        return crc ^ 0xFFFFFFFFu;
+    }
+}
+
+static void NsisPageTable()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "sdz-nsis-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    var inspector = new InstallerInspector();
+    try
+    {
+        var withDir = Path.Combine(dir, "dir.exe");
+        File.WriteAllBytes(withDir, BuildNsisHeader(new[] { 6, 2, 3, 5 }));
+        var r1 = inspector.Inspect(withDir);
+        Check.Equal(DriveChoice.GuiSelectable, r1.Choice);
+        Check.True(r1.Detail.Contains("标准目录页"), r1.Detail);
+
+        var custom = Path.Combine(dir, "custom.exe");
+        File.WriteAllBytes(custom, BuildNsisHeader(new[] { 6, 3, 5 }));
+        var r2 = inspector.Inspect(custom);
+        Check.Equal(DriveChoice.Unknown, r2.Choice);
+        Check.True(r2.ChangeMethod.Contains("自定义界面"), r2.ChangeMethod);
+
+        var none = Path.Combine(dir, "none.exe");
+        File.WriteAllBytes(none, BuildNsisHeader(new[] { 3, 5 }));
+        var r3 = inspector.Inspect(none);
+        Check.Equal(DriveChoice.CommandLineOnly, r3.Choice);
+        Check.True(r3.Detail.Contains("无目录页"), r3.Detail);
+    }
+    finally
+    {
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+}
+
+static void NsisXmlPathPicker()
+{
+    var withPath = """
+        <Window>
+          <Label text="安装路径：" />
+          <RichEdit name="edit_path" readonly="true" />
+          <Button name="custom_path" text="更改" />
+        </Window>
+        """;
+    var (ok, evidence) = NsisFileExtractor.DetectPathPicker(withPath);
+    Check.True(ok, "中文安装路径应识别");
+    Check.True(evidence.Length > 0, evidence);
+
+    var english = """<Window><Button name="InstallPathBrowse" text="Browse..." /></Window>""";
+    Check.True(NsisFileExtractor.DetectPathPicker(english).HasPicker, "英文路径控件应识别");
+
+    var plain = """<Window><Label text="欢迎使用" /><Button name="install" text="一键安装" /></Window>""";
+    Check.False(NsisFileExtractor.DetectPathPicker(plain).HasPicker, "普通界面不应误报");
+}
+
+static byte[] BuildNsisHeader(int[] wndprocIds)
+{
+    const int pageOffset = 300;
+    var header = new byte[pageOffset + wndprocIds.Length * 64];
+    WriteInt(header, 0, 0);
+    WriteInt(header, 4, pageOffset);
+    WriteInt(header, 8, wndprocIds.Length);
+    for (var i = 0; i < wndprocIds.Length; i++)
+    {
+        WriteInt(header, pageOffset + i * 64, 100 + i);
+        WriteInt(header, pageOffset + i * 64 + 4, wndprocIds[i]);
+    }
+
+    var file = new byte[32 + header.Length];
+    WriteInt(file, 0, 0);
+    WriteInt(file, 4, unchecked((int)0xDEADBEEF));
+    WriteInt(file, 8, 0x6C6C754E);
+    WriteInt(file, 12, 0x74666F73);
+    WriteInt(file, 16, 0x74736E49);
+    WriteInt(file, 20, header.Length);
+    WriteInt(file, 24, 4 + header.Length);
+    WriteInt(file, 28, header.Length);
+    header.CopyTo(file, 32);
+    return file;
+
+    static void WriteInt(byte[] target, int offset, int value)
+    {
+        target[offset] = (byte)value;
+        target[offset + 1] = (byte)(value >> 8);
+        target[offset + 2] = (byte)(value >> 16);
+        target[offset + 3] = (byte)(value >> 24);
     }
 }
 
