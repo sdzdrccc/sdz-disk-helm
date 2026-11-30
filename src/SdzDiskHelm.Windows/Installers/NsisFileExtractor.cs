@@ -101,6 +101,47 @@ public static class NsisFileExtractor
         }
     }
 
+    /// <summary>扫描 NSIS 头字符串表里的路径界面文案（无 XML 的自绘皮肤会用）。</summary>
+    public static (bool Found, string Evidence) FindPathLabelsInHeader(string path)
+    {
+        if (!NsisHeaderReader.TryOpen(path, out var archive, out _))
+        {
+            return (false, "");
+        }
+
+        var unicode = Encoding.Unicode.GetString(archive.Header);
+        var uni = DetectPathLabels(unicode);
+        if (uni.Found)
+        {
+            return uni;
+        }
+
+        var ansi = Encoding.Latin1.GetString(archive.Header);
+        return DetectPathLabels(ansi);
+    }
+
+    /// <summary>只匹配路径界面文案，避免把普通结构名误当控件（公开以便单测）。</summary>
+    public static (bool Found, string Evidence) DetectPathLabels(string text)
+    {
+        if (text.Contains("安装路径", StringComparison.Ordinal)
+            || text.Contains("安装位置", StringComparison.Ordinal)
+            || text.Contains("选择安装目录", StringComparison.Ordinal)
+            || text.Contains("选择目录", StringComparison.Ordinal)
+            || text.Contains("选择文件夹", StringComparison.Ordinal))
+        {
+            return (true, "安装路径文案");
+        }
+
+        if (text.Contains("Install Location", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("Destination Folder", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("Browse...", StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, "英文路径文案");
+        }
+
+        return (false, "");
+    }
+
     /// <summary>检查一段 XML 里有没有路径输入/更改位置控件（公开以便单测）。</summary>
     public static (bool HasPicker, string Evidence) DetectPathPicker(string xml)
     {

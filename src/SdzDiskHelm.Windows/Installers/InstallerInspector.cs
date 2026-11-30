@@ -230,6 +230,14 @@ public sealed class InstallerInspector
                             $"NSIS 自定义界面 {xml.FileName}：{xml.Evidence}", path);
                     }
 
+                    var labels = NsisFileExtractor.FindPathLabelsInHeader(path);
+                    if (labels.Found)
+                    {
+                        return Classify(kind, location, DriveChoice.GuiSelectable,
+                            "自定义安装界面里有安装路径文案/入口，安装时把路径改到 D 盘即可；静默安装用 /D=D:\\路径",
+                            $"NSIS 自定义界面：{labels.Evidence}", path);
+                    }
+
                     if (xml.Found)
                     {
                         return Classify(kind, location, DriveChoice.Unknown,
@@ -250,7 +258,8 @@ public sealed class InstallerInspector
 
             return Classify(kind, location, DriveChoice.Unknown,
                 "读不到 NSIS 页面表，无法确认向导里有没有目录页；请以安装向导为准，静默可用 /D=D:\\路径",
-                "命中特征：Nullsoft / NSIS（页面表解析失败）", path);
+                "命中特征：Nullsoft / NSIS（页面表解析失败："
+                + (pageTable.Error.Length > 0 ? pageTable.Error : "未知原因") + "）", path);
         }
 
         if (isInno)

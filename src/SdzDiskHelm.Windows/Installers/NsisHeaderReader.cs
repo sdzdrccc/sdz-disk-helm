@@ -81,6 +81,13 @@ public static class NsisHeaderReader
             var first = new byte[28];
             stream.ReadExactly(first);
 
+            var flags = ReadInt32(first, 0);
+            if ((flags & ~0xF) != 0)
+            {
+                error = $"NSIS 头标志异常（0x{flags:X}），可能是加壳或定制安装器";
+                return false;
+            }
+
             var headerLength = ReadInt32(first, 20);
             if (headerLength <= 0 || headerLength > 64 * 1024 * 1024)
             {

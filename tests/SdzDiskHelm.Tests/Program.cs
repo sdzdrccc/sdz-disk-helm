@@ -944,6 +944,12 @@ static void NsisPageTable()
         var r3 = inspector.Inspect(none);
         Check.Equal(DriveChoice.CommandLineOnly, r3.Choice);
         Check.True(r3.Detail.Contains("无目录页"), r3.Detail);
+
+        var protectedExe = Path.Combine(dir, "protected.exe");
+        File.WriteAllBytes(protectedExe, BuildNsisHeader(new[] { 6, 3 }, flags: 0x70));
+        var r4 = inspector.Inspect(protectedExe);
+        Check.Equal(DriveChoice.Unknown, r4.Choice);
+        Check.True(r4.Detail.Contains("头标志异常"), r4.Detail);
     }
     finally
     {
@@ -972,9 +978,12 @@ static void NsisXmlPathPicker()
 
     var plain = """<Window><Label text="欢迎使用" /><Button name="install" text="一键安装" /></Window>""";
     Check.False(NsisFileExtractor.DetectPathPicker(plain).HasPicker, "普通界面不应误报");
+
+    Check.True(NsisFileExtractor.DetectPathLabels("安装路径：").Found, "头字符串里的安装路径应识别");
+    Check.False(NsisFileExtractor.DetectPathLabels("正在安装，请稍候").Found, "普通安装文案不应误报");
 }
 
-static byte[] BuildNsisHeader(int[] wndprocIds)
+static byte[] BuildNsisHeader(int[] wndprocIds, int flags = 0)
 {
     const int pageOffset = 300;
     var header = new byte[pageOffset + wndprocIds.Length * 64];
@@ -988,7 +997,7 @@ static byte[] BuildNsisHeader(int[] wndprocIds)
     }
 
     var file = new byte[32 + header.Length];
-    WriteInt(file, 0, 0);
+    WriteInt(file, 0, flags);
     WriteInt(file, 4, unchecked((int)0xDEADBEEF));
     WriteInt(file, 8, 0x6C6C754E);
     WriteInt(file, 12, 0x74666F73);
