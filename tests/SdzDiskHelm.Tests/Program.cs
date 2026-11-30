@@ -34,6 +34,7 @@ var tests = new List<(string Name, Action Body)>
     ("默认位置探测：系统文件夹可读", DefaultLocationsProbe),
     ("扫描快照：保存与载入往返", ScanSnapshotRoundTrip),
     ("安装包检查：类型识别与改盘判断", InstallerInspection),
+    ("安装包检查：MSI 目录页属性与序列对话框", MsiDirectoryPage),
     ("安装包匹配：本机已安装记录", InstalledAppMatching),
     ("Inno 头指纹：CRC 校验通过才算", InnoHeaderDetection),
     ("NSIS 页面表：标准目录页/自定义页/无目录页", NsisPageTable),
@@ -52,7 +53,7 @@ foreach (var (name, body) in tests)
     {
         failed++;
         Console.WriteLine($"[FAIL] {name}");
-        Console.WriteLine("       " + ex.Message.Replace("\n", "\n       "));
+        Console.WriteLine("       " + ex.GetType().Name + ": " + ex.Message.Replace("\n", "\n       "));
     }
 }
 
@@ -760,6 +761,9 @@ static void InstallerInspection()
         Check.True(r1.Kind.Contains("Inno"), r1.Kind);
         Check.Equal(DriveChoice.GuiSelectable, r1.Choice);
         Check.True(r1.ChangeMethod.Contains("选择目标位置"), r1.ChangeMethod);
+        Check.True(r1.Evidence.Count > 0, "应给出逐条依据");
+        Check.True(r1.Evidence.Any(e => e.Contains("Inno", StringComparison.OrdinalIgnoreCase)),
+            string.Join(" | ", r1.Evidence));
 
         var userInno = Path.Combine(dir, "setup-inno-user.exe");
         File.WriteAllText(userInno,
@@ -817,6 +821,15 @@ static void InstallerInspection()
         var r5 = inspector.Inspect(unknown);
         Check.True(r5.Kind.Contains("未识别"), r5.Kind);
         Check.Equal(DriveChoice.Unknown, r5.Choice);
+
+        // InstallShield 的目录页在安装脚本里，静态读不到：保持“不确定”，但要给出明确提示。
+        var installShield = Path.Combine(dir, "is-setup.exe");
+        File.WriteAllText(installShield, "InstallShield Wizard Setup Launcher setup.inx");
+        var rIs = inspector.Inspect(installShield);
+        Check.True(rIs.Kind.Contains("InstallShield"), rIs.Kind);
+        Check.Equal(DriveChoice.Unknown, rIs.Choice);
+        Check.True(rIs.ChangeMethod.Contains("静默"), rIs.ChangeMethod);
+        Check.True(rIs.Evidence.Any(e => e.Contains("InstallShield")), string.Join(" | ", rIs.Evidence));
 
         // 英文单词里的 "nsis"（如 consisted）不应误判成 NSIS。
         var word = Path.Combine(dir, "english.exe");
@@ -937,6 +950,97 @@ static void InnoHeaderDetection()
     }
 }
 
+static void MsiDirectoryPage()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "sdz-msi-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    var inspector = new InstallerInspector();
+    try
+    {
+        // WiX 常见写法：目录页绑定的属性名放在 WIXUI_INSTALLDIR，
+        // INSTALLDIR / INSTALLFOLDER 本身在建包时为空，安装时才由界面写入。
+        var wix = Path.Combine(dir, "wix.msi");
+        CreateMsi(wix,
+            "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) NOT NULL PRIMARY KEY `Property`)",
+            "INSERT INTO `Property` (`Property`,`Value`) VALUES ('WIXUI_INSTALLDIR','INSTALLFOLDER')",
+            "CREATE TABLE `Control` (`Dialog_` CHAR(72) NOT NULL, `Control` CHAR(50) NOT NULL, `Type` CHAR(20) NOT NULL, `X` INTEGER NOT NULL, `Y` INTEGER NOT NULL, `Width` INTEGER NOT NULL, `Height` INTEGER NOT NULL, `Attributes` LONG NOT NULL, `Property` CHAR(72), `Text` CHAR(0) LOCALIZABLE, `Control_Next` CHAR(50), `Help` CHAR(50) LOCALIZABLE PRIMARY KEY `Dialog_`, `Control`)",
+            "INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Property`,`Text`,`Control_Next`,`Help`) VALUES ('InstallDirDlg','Folder','PathEdit',0,0,0,0,0,'INSTALLFOLDER','','','')");
+        var r1 = inspector.Inspect(wix);
+        Check.True(r1.Kind.Contains("MSI"), r1.Kind);
+        Check.Equal(DriveChoice.GuiSelectable, r1.Choice);
+        Check.True(r1.Evidence.Any(e => e.Contains("WIXUI_INSTALLDIR")), string.Join(" | ", r1.Evidence));
+        Check.True(r1.Evidence.Any(e => e.Contains("PathEdit")), string.Join(" | ", r1.Evidence));
+
+        // 老式写法：没有 WIXUI_INSTALLDIR，靠 InstallUISequence 里挂的 InstallDirDlg 判断（列名是 Dialog_）。
+        var seq = Path.Combine(dir, "seq.msi");
+        CreateMsi(seq,
+            "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) NOT NULL PRIMARY KEY `Property`)",
+            "INSERT INTO `Property` (`Property`,`Value`) VALUES ('INSTALLDIR','C:\\Program Files\\Demo')",
+            "CREATE TABLE `InstallUISequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT, `Dialog_` CHAR(72), `Cost` INTEGER PRIMARY KEY `Action`)",
+            "INSERT INTO `InstallUISequence` (`Action`,`Condition`,`Sequence`,`Dialog_`,`Cost`) VALUES ('InstallDirDlgSeq','',100,'InstallDirDlg',0)");
+        var r2 = inspector.Inspect(seq);
+        Check.Equal(DriveChoice.GuiSelectable, r2.Choice);
+
+        // 控件表里有浏览页，但界面序列没挂它（例如只带不显示的对话框）：不算能在界面选盘。
+        var hidden = Path.Combine(dir, "hidden.msi");
+        CreateMsi(hidden,
+            "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) NOT NULL PRIMARY KEY `Property`)",
+            "INSERT INTO `Property` (`Property`,`Value`) VALUES ('INSTALLDIR','C:\\Program Files\\Demo')",
+            "CREATE TABLE `Control` (`Dialog_` CHAR(72) NOT NULL, `Control` CHAR(50) NOT NULL, `Type` CHAR(20) NOT NULL, `X` INTEGER NOT NULL, `Y` INTEGER NOT NULL, `Width` INTEGER NOT NULL, `Height` INTEGER NOT NULL, `Attributes` LONG NOT NULL, `Property` CHAR(72), `Text` CHAR(0) LOCALIZABLE, `Control_Next` CHAR(50), `Help` CHAR(50) LOCALIZABLE PRIMARY KEY `Dialog_`, `Control`)",
+            "INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Property`,`Text`,`Control_Next`,`Help`) VALUES ('BrowseDlg','PathEdit','PathEdit',0,0,0,0,0,'INSTALLDIR','','','')",
+            "CREATE TABLE `InstallUISequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT, `Dialog_` CHAR(72), `Cost` INTEGER PRIMARY KEY `Action`)",
+            "INSERT INTO `InstallUISequence` (`Action`,`Condition`,`Sequence`,`Dialog_`,`Cost`) VALUES ('ProgressDlgSeq','',100,'ProgressDlg',0)");
+        var r3 = inspector.Inspect(hidden);
+        Check.Equal(DriveChoice.CommandLineOnly, r3.Choice);
+        Check.False(r3.Evidence.Any(e => e.Contains("PathEdit")), string.Join(" | ", r3.Evidence));
+    }
+    finally
+    {
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+}
+
+static void CreateMsi(string path, params string[] sqls)
+{
+    var type = Type.GetTypeFromProgID("WindowsInstaller.Installer");
+    if (type is null)
+    {
+        throw new InvalidOperationException("Windows Installer COM 不可用");
+    }
+
+    dynamic installer = Activator.CreateInstance(type)!;
+    dynamic db = installer.OpenDatabase(path, 3);
+    try
+    {
+        foreach (var sql in sqls)
+        {
+            dynamic view = db.OpenView(sql);
+            try
+            {
+                view.Execute(null);
+            }
+            finally
+            {
+                view.Close();
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(view);
+            }
+        }
+
+        db.Commit();
+    }
+    finally
+    {
+        // MSI 数据库打开期间独占文件，必须显式释放，后面才能被 Inspector 只读打开。
+        System.Runtime.InteropServices.Marshal.FinalReleaseComObject(db);
+        System.Runtime.InteropServices.Marshal.FinalReleaseComObject(installer);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+    }
+}
+
 static void NsisPageTable()
 {
     var dir = Path.Combine(Path.GetTempPath(), "sdz-nsis-" + Guid.NewGuid().ToString("N"));
@@ -949,6 +1053,7 @@ static void NsisPageTable()
         var r1 = inspector.Inspect(withDir);
         Check.Equal(DriveChoice.GuiSelectable, r1.Choice);
         Check.True(r1.Detail.Contains("标准目录页"), r1.Detail);
+        Check.True(r1.Evidence.Any(e => e.Contains("标准目录页")), string.Join(" | ", r1.Evidence));
 
         var custom = Path.Combine(dir, "custom.exe");
         File.WriteAllBytes(custom, BuildNsisHeader(new[] { 6, 3, 5 }));

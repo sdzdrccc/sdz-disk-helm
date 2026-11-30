@@ -1289,6 +1289,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _showCannotChoose;
     private bool _showUnknownChoose;
     private string _installerDetailText = "";
+    private IReadOnlyList<string> _installerEvidence = Array.Empty<string>();
     private bool _hasInstallerAnalysis;
 
     public string InstallerFileName
@@ -1352,6 +1353,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         private set => Set(ref _installerDetailText, value);
     }
 
+    /// <summary>判定依据，逐条展示。</summary>
+    public IReadOnlyList<string> InstallerEvidence
+    {
+        get => _installerEvidence;
+        private set => Set(ref _installerEvidence, value);
+    }
+
     public bool HasInstallerAnalysis
     {
         get => _hasInstallerAnalysis;
@@ -1389,6 +1397,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ShowCannotChoose = analysis.Choice == DriveChoice.NotChangeable;
         ShowUnknownChoose = analysis.Choice == DriveChoice.Unknown;
         InstallerDetailText = analysis.Detail;
+        InstallerEvidence = analysis.Evidence;
 
         var match = analysis.Success
             ? InstalledAppMatcher.Find(path, analysis.ProductName, _installedReader.Read())

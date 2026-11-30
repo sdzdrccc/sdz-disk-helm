@@ -26,6 +26,8 @@ public sealed record InstallerAnalysis
     /// <summary>改盘的具体方式：安装向导目录页、命令行参数，或“无法更改”。</summary>
     public string ChangeMethod { get; init; } = "";
     public string Detail { get; init; } = "";
+    /// <summary>判定依据，逐条列出（界面按行展示，便于追溯）。</summary>
+    public IReadOnlyList<string> Evidence { get; init; } = Array.Empty<string>();
     public bool Success { get; init; }
 }
 
@@ -66,7 +68,13 @@ public sealed class InstallerInspector
             {
                 ".msi" => InspectMsi(path),
                 ".msix" or ".appx" => Classify("MSIX 安装包", "固定安装到 C:\\Program Files\\WindowsApps",
-                    DriveChoice.NotChangeable, "无法更改：MSIX 由系统部署，目录固定。", "MSIX 由系统部署，目标目录固定。", path),
+                    DriveChoice.NotChangeable, "无法更改：MSIX 由系统部署，目录固定。",
+                    new[]
+                    {
+                        "包扩展名：.msix / .appx",
+                        "MSIX 由系统部署，安装目录固定",
+                    },
+                    path),
                 _ => InspectExecutable(path),
             };
         }
@@ -79,10 +87,14 @@ public sealed class InstallerInspector
     private static InstallerAnalysis InspectMsi(string path)
     {
         var installDir = "";
+        var wixInstallDir = "";
+        var namedDir = "";
         var rootDrive = "";
         var targetDir = "";
         var productName = "";
-        var msiHasDirDialog = false;
+        var comRead = false;
+        var sequenceDirDialog = false;
+        var dirControls = new List<string>();
 
         try
         {
@@ -90,29 +102,39 @@ public sealed class InstallerInspector
             if (type is not null)
             {
                 dynamic installer = Activator.CreateInstance(type)!;
-                dynamic database = installer.OpenDatabase(path, 0);
-
-                string Property(string name)
+                dynamic? database = null;
+                try
                 {
-                    try
-                    {
-                        dynamic view = database.OpenView(
-                            $"SELECT `Value` FROM `Property` WHERE `Property`='{name}'");
-                        view.Execute();
-                        dynamic record = view.Fetch();
-                        return record is null ? "" : (string)record.StringData(1);
-                    }
-                    catch
-                    {
-                        return "";
-                    }
-                }
+                    database = installer.OpenDatabase(path, 0);
+                    comRead = true;
 
-                installDir = Property("INSTALLDIR");
-                rootDrive = Property("ROOTDRIVE");
-                targetDir = Property("TARGETDIR");
-                productName = Property("ProductName");
-                msiHasDirDialog = Property("WIXUI_INSTALLDIR").Length > 0 || DialogNamesContainInstallDir(database);
+                    installDir = ReadProperty(database, "INSTALLDIR");
+                    wixInstallDir = ReadProperty(database, "WIXUI_INSTALLDIR");
+                    if (wixInstallDir.Length > 0)
+                    {
+                        namedDir = ReadProperty(database, wixInstallDir);
+                    }
+
+                    rootDrive = ReadProperty(database, "ROOTDRIVE");
+                    targetDir = ReadProperty(database, "TARGETDIR");
+                    productName = ReadProperty(database, "ProductName");
+
+                    // 目录控件必须挂在界面序列里才算“向导能选盘”：只带不显示的对话框不算。
+                    List<string>? sequencedDialogs = ReadSequencedDialogs(database);
+                    ReadDirControls(database, dirControls, sequencedDialogs);
+                    sequenceDirDialog = sequencedDialogs is not null
+                                        && sequencedDialogs.Any(IsDirectoryDialogName);
+                }
+                finally
+                {
+                    // 显式释放 COM，避免检查完仍独占 .msi 文件。
+                    if (database is not null)
+                    {
+                        System.Runtime.InteropServices.Marshal.FinalReleaseComObject(database);
+                    }
+
+                    System.Runtime.InteropServices.Marshal.FinalReleaseComObject(installer);
+                }
             }
         }
         catch
@@ -120,62 +142,207 @@ public sealed class InstallerInspector
             // COM 不可用时退回通用判断。
         }
 
+        // WiX 系安装包常见：目录页绑定的属性名放在 WIXUI_INSTALLDIR，
+        // INSTALLDIR / INSTALLFOLDER 本身在建包时为空，安装时才由界面写入。
+        var hasDirPage = wixInstallDir.Length > 0 || dirControls.Count > 0 || sequenceDirDialog;
         var location = installDir.Length > 0
             ? installDir
-            : rootDrive.Length > 0
-                ? $"由 ROOTDRIVE 决定（当前 {rootDrive}，安装器会按可用空间选择）"
-                : "由 MSI 内部目录表决定（默认通常是 C:\\Program Files）";
+            : namedDir.Length > 0
+                ? $"{wixInstallDir}={namedDir}"
+                : rootDrive.Length > 0
+                    ? $"由 ROOTDRIVE 决定（当前 {rootDrive}，安装器会按可用空间选择）"
+                    : "由 MSI 内部目录表决定（默认通常是 C:\\Program Files）";
 
-        var choice = DriveChoice.Unknown;
-        var method = "安装包里没读到 INSTALLDIR，只能看安装向导是否提供目录页";
+        var evidence = new List<string>();
+        if (wixInstallDir.Length > 0)
+        {
+            evidence.Add($"WIXUI_INSTALLDIR={wixInstallDir}（界面目录页绑定的属性）");
+        }
 
         if (installDir.Length > 0)
         {
-            choice = msiHasDirDialog ? DriveChoice.GuiSelectable : DriveChoice.CommandLineOnly;
-            method = choice == DriveChoice.GuiSelectable
-                ? "安装界面里有目录页，安装时直接选 D:\\ 即可，不需要命令行"
-                : "安装界面里没找到目录页；需要用命令行 msiexec /i \"包.msi\" INSTALLDIR=\"D:\\路径\"";
+            evidence.Add($"INSTALLDIR={installDir}");
+        }
+        else if (namedDir.Length > 0)
+        {
+            evidence.Add($"{wixInstallDir}={namedDir}");
         }
 
-        return Classify("MSI 安装包",
-            location,
-            choice,
-            method,
-            (targetDir.Length > 0 ? $"TARGETDIR={targetDir}；" : "") +
-            (rootDrive.Length > 0 ? $"ROOTDRIVE={rootDrive}；" : "") +
-            (installDir.Length > 0 ? $"INSTALLDIR={installDir}" : "未读取到 INSTALLDIR"),
-            path) with { ProductName = productName };
+        if (dirControls.Count > 0)
+        {
+            evidence.Add("目录控件：" + string.Join("、", dirControls.Take(3))
+                         + (dirControls.Count > 3 ? " 等" : ""));
+        }
+        else if (sequenceDirDialog)
+        {
+            evidence.Add("InstallUISequence 挂着目录相关对话框");
+        }
+
+        if (rootDrive.Length > 0)
+        {
+            evidence.Add($"ROOTDRIVE={rootDrive}（安装器按可用空间选根盘）");
+        }
+
+        if (targetDir.Length > 0)
+        {
+            evidence.Add($"TARGETDIR={targetDir}");
+        }
+
+        if (!comRead)
+        {
+            evidence.Add("安装数据库读取失败（Windows Installer COM 不可用）");
+        }
+        else if (!hasDirPage && installDir.Length == 0 && namedDir.Length == 0)
+        {
+            evidence.Add("安装数据库里没找到目录属性，也没找到目录页");
+        }
+
+        DriveChoice choice;
+        string method;
+        if (hasDirPage)
+        {
+            choice = DriveChoice.GuiSelectable;
+            method = "安装界面里有目录页，安装时直接选 D 盘即可，不需要命令行";
+        }
+        else if (installDir.Length > 0 || namedDir.Length > 0)
+        {
+            choice = DriveChoice.CommandLineOnly;
+            method = "安装界面里没找到目录页；需要用命令行 msiexec /i \"包.msi\" INSTALLDIR=\"D:\\路径\"";
+        }
+        else
+        {
+            choice = DriveChoice.Unknown;
+            method = "没读到目录属性、也没找到目录页，只能安装时看向导有没有选择位置";
+        }
+
+        return Classify("MSI 安装包", location, choice, method, evidence, path) with { ProductName = productName };
     }
 
-    private static bool DialogNamesContainInstallDir(object database)
+    /// <summary>读取 Property 表里的一项（失败返回空串）。</summary>
+    private static string ReadProperty(object database, string name)
     {
+        dynamic? view = null;
         try
         {
             dynamic db = database;
-            dynamic view = db.OpenView("SELECT `Dialog` FROM `InstallUISequence`");
+            view = db.OpenView($"SELECT `Value` FROM `Property` WHERE `Property`='{name}'");
+            view.Execute();
+            dynamic record = view.Fetch();
+            return record is null ? "" : (string)record.StringData(1);
+        }
+        catch
+        {
+            return "";
+        }
+        finally
+        {
+            if (view is not null)
+            {
+                try { view.Close(); } catch { }
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(view);
+            }
+        }
+    }
+
+    /// <summary>收集 Control 表里的目录选择控件（PathEdit / DirectoryCombo / DirectoryList）。</summary>
+    private static void ReadDirControls(object database, List<string> evidence, IReadOnlyCollection<string>? sequenced)
+    {
+        var sequencedSet = sequenced is null
+            ? null
+            : new HashSet<string>(sequenced, StringComparer.OrdinalIgnoreCase);
+        var collected = new List<(string Dialog, string Text)>();
+        dynamic? view = null;
+        try
+        {
+            dynamic db = database;
+            view = db.OpenView("SELECT `Dialog_`,`Control`,`Type` FROM `Control`");
             view.Execute();
             while (true)
             {
                 dynamic record = view.Fetch();
                 if (record is null)
                 {
-                    return false;
+                    break;
+                }
+
+                var type = (string)record.StringData(3);
+                if (type is not ("DirectoryCombo" or "DirectoryList" or "PathEdit"))
+                {
+                    continue;
+                }
+
+                var dialog = (string)record.StringData(1);
+                if (sequencedSet is not null && !sequencedSet.Contains(dialog))
+                {
+                    continue;
+                }
+
+                collected.Add((dialog, $"{dialog}/{record.StringData(2)}（{type}）"));
+            }
+
+            // 目录页本身排在浏览页前面，依据更直观。
+            foreach (var item in collected.OrderByDescending(c => IsDirectoryDialogName(c.Dialog)))
+            {
+                evidence.Add(item.Text);
+            }
+        }
+        catch
+        {
+            // 没有 Control 表或读取失败时按无控件处理。
+        }
+        finally
+        {
+            if (view is not null)
+            {
+                try { view.Close(); } catch { }
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(view);
+            }
+        }
+    }
+
+    /// <summary>读界面序列里的对话框名；表读不到时返回 null（区别于“没有对话框”）。</summary>
+    private static List<string>? ReadSequencedDialogs(object database)
+    {
+        dynamic? view = null;
+        try
+        {
+            dynamic db = database;
+            view = db.OpenView("SELECT `Dialog_` FROM `InstallUISequence`");
+            view.Execute();
+            var names = new List<string>();
+            while (true)
+            {
+                dynamic record = view.Fetch();
+                if (record is null)
+                {
+                    return names;
                 }
 
                 var name = (string)record.StringData(1);
-                if (name.Contains("InstallDir", StringComparison.OrdinalIgnoreCase)
-                    || name.Contains("Destination", StringComparison.OrdinalIgnoreCase)
-                    || name.Contains("Customize", StringComparison.OrdinalIgnoreCase))
+                if (name.Length > 0)
                 {
-                    return true;
+                    names.Add(name);
                 }
             }
         }
         catch
         {
-            return false;
+            return null;
+        }
+        finally
+        {
+            if (view is not null)
+            {
+                try { view.Close(); } catch { }
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(view);
+            }
         }
     }
+
+    private static bool IsDirectoryDialogName(string name) =>
+        name.Contains("InstallDir", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("Destination", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("Customize", StringComparison.OrdinalIgnoreCase);
 
     private static InstallerAnalysis InspectExecutable(string path)
     {
@@ -199,7 +366,12 @@ public sealed class InstallerInspector
                 "由安装界面决定（默认通常是 C:\\Program Files\\产品名）",
                 DriveChoice.GuiSelectable,
                 "自定义安装界面支持指定目标目录，安装时改到 D 盘即可；静默安装可用 /D=D:\\路径",
-                "命中特征：installDir / targetDir 命令 + /D= 静默参数", path);
+                new[]
+                {
+                    "命中安装路径相关命令：get_default_install_path / targetDir / installDir",
+                    "支持 /D= 静默参数",
+                },
+                path);
         }
 
         var isNsis = !isInno
@@ -224,7 +396,12 @@ public sealed class InstallerInspector
                 {
                     return Classify(kind, location, DriveChoice.GuiSelectable,
                         "页面表里有标准“选择安装位置”页，安装时直接选 D 盘；静默安装用 /D=D:\\路径（最后一个参数）",
-                        $"NSIS 页面表：{pageTable.PageCount} 页，含标准目录页", path);
+                        new[]
+                        {
+                            $"NSIS 页面表：{pageTable.PageCount} 页",
+                            "含标准目录页（PWP_DIR）",
+                        },
+                        path);
                 }
 
                 if (pageTable.HasCustomPage)
@@ -234,7 +411,12 @@ public sealed class InstallerInspector
                     {
                         return Classify(kind, location, DriveChoice.GuiSelectable,
                             "自定义安装界面里有安装路径输入/更改按钮，安装时把路径改到 D 盘即可；静默安装用 /D=D:\\路径",
-                            $"NSIS 自定义界面 {xml.FileName}：{xml.Evidence}", path);
+                            new[]
+                            {
+                                $"NSIS 页面表：{pageTable.PageCount} 页，含自定义页",
+                                $"自定义界面 {xml.FileName}：{xml.Evidence}",
+                            },
+                            path);
                     }
 
                     var labels = NsisFileExtractor.FindPathLabelsInHeader(path);
@@ -242,31 +424,55 @@ public sealed class InstallerInspector
                     {
                         return Classify(kind, location, DriveChoice.GuiSelectable,
                             "自定义安装界面里有安装路径文案/入口，安装时把路径改到 D 盘即可；静默安装用 /D=D:\\路径",
-                            $"NSIS 自定义界面：{labels.Evidence}", path);
+                            new[]
+                            {
+                                $"NSIS 页面表：{pageTable.PageCount} 页，含自定义页",
+                                $"自定义界面路径文案：{labels.Evidence}",
+                            },
+                            path);
                     }
 
                     if (xml.Found)
                     {
                         return Classify(kind, location, DriveChoice.Unknown,
                             "自定义安装界面里没发现路径输入框，可能不能选盘；请向导里确认，静默可用 /D=D:\\路径 尝试",
-                            $"NSIS 自定义界面 {xml.FileName}：未发现路径控件", path);
+                            new[]
+                            {
+                                $"NSIS 页面表：{pageTable.PageCount} 页，含自定义页",
+                                $"自定义界面 {xml.FileName}：未发现路径输入框",
+                            },
+                            path);
                     }
 
                     return Classify(kind, location, DriveChoice.Unknown,
                         "安装器用的是自定义界面（不是标准目录页），可能带安装路径输入；" +
                         "请看向导里有没有“安装位置/更改/浏览”，有就直接选 D 盘；没有就用 /D=D:\\路径 尝试静默安装",
-                        $"NSIS 页面表：{pageTable.PageCount} 页，只有自定义页面", path);
+                        new[]
+                        {
+                            $"NSIS 页面表：{pageTable.PageCount} 页，只有自定义页",
+                            "自定义界面未解出配置，无法确认路径控件",
+                        },
+                        path);
                 }
 
                 return Classify(kind, location, DriveChoice.CommandLineOnly,
                     "页面表里没有目录页，向导不能选盘；静默安装用 /D=D:\\路径（必须是最后一个参数）",
-                    $"NSIS 页面表：{pageTable.PageCount} 页，无目录页", path);
+                    new[]
+                    {
+                        $"NSIS 页面表：{pageTable.PageCount} 页",
+                        "无目录页（PWP_DIR 未命中）",
+                    },
+                    path);
             }
 
             return Classify(kind, location, DriveChoice.Unknown,
                 "读不到 NSIS 页面表，无法确认向导里有没有目录页；请以安装向导为准，静默可用 /D=D:\\路径",
-                "命中特征：Nullsoft / NSIS（页面表解析失败："
-                + (pageTable.Error.Length > 0 ? pageTable.Error : "未知原因") + "）", path);
+                new[]
+                {
+                    "命中 Nullsoft / NSIS 签名",
+                    "页面表解析失败：" + (pageTable.Error.Length > 0 ? pageTable.Error : "未知原因"),
+                },
+                path);
         }
 
         if (isInno)
@@ -296,11 +502,24 @@ public sealed class InstallerInspector
                 InnoDirPage.Auto => "auto",
                 _ => "未知",
             };
-            var evidence = header.Found
-                ? $"Inno 头解析：版本 {header.Version}，DisableDirPage={disableText}"
-                : innoHeaderConfirmed
-                    ? "命中特征：Inno Setup 头校验通过（头解析未完成，按框架默认）"
-                    : "命中特征：Inno Setup（按框架默认）";
+            var evidence = new List<string>();
+            if (header.Found)
+            {
+                var versionText = header.Version.StartsWith("Inno Setup Setup Data", StringComparison.Ordinal)
+                    ? header.Version["Inno Setup Setup Data".Length..].Trim()
+                    : header.Version;
+                evidence.Add($"Inno Setup 头解析成功：版本 {versionText}");
+                evidence.Add($"DisableDirPage={disableText}");
+            }
+            else if (innoHeaderConfirmed)
+            {
+                evidence.Add("Inno Setup 头 CRC 校验通过");
+                evidence.Add("头字段未解析（" + (header.Error.Length > 0 ? header.Error : "字段缺失") + "），按框架默认判断");
+            }
+            else
+            {
+                evidence.Add("命中 Inno Setup 文本特征（头未做 CRC 校验）");
+            }
 
             if (header.Found && header.DisableDirPage == InnoDirPage.Yes)
             {
@@ -336,7 +555,12 @@ public sealed class InstallerInspector
                 "通常装到当前用户 %LOCALAPPDATA%\\Programs（C 盘用户目录）",
                 DriveChoice.Unknown,
                 "用户级安装包，但没识别出安装器类型；向导里若有目录页可直接选 D 盘，静默可试 /D= 或 /DIR=",
-                "命中 UserSetup / per-user install（安装器类型未识别）", path);
+                new[]
+                {
+                    "命中 UserSetup 文件名或 per-user install 文案",
+                    "安装器类型未识别，无法读目录页配置",
+                },
+                path);
         }
 
         if (text.Contains("Squirrel", StringComparison.OrdinalIgnoreCase))
@@ -345,7 +569,12 @@ public sealed class InstallerInspector
                 "固定安装到当前用户 %LOCALAPPDATA%（C 盘）",
                 DriveChoice.NotChangeable,
                 "无法更改：路径由 Squirrel 框架固定，装到 C 盘用户目录。",
-                "命中特征：Squirrel", path);
+                new[]
+                {
+                    "命中 Squirrel 特征",
+                    "Squirrel 框架把安装目录固定在用户目录",
+                },
+                path);
         }
 
         if (text.Contains("AppxManifest", StringComparison.OrdinalIgnoreCase)
@@ -355,7 +584,28 @@ public sealed class InstallerInspector
                 "固定安装到 C:\\Program Files\\WindowsApps",
                 DriveChoice.NotChangeable,
                 "无法更改：MSIX 由系统部署，目录固定。",
-                "命中特征：AppxManifest / WindowsAppRuntime", path);
+                new[]
+                {
+                    "命中 AppxManifest / WindowsAppRuntime 特征",
+                    "MSIX 由系统部署，安装目录固定",
+                },
+                path);
+        }
+
+        // InstallShield：目录页由安装脚本决定，脚本在压缩资源里，静态读不到 —— 保持不确定，给出可操作的验证建议。
+        if (text.Contains("InstallShield", StringComparison.OrdinalIgnoreCase))
+        {
+            return Classify("InstallShield 安装器",
+                "无法离线判断（通常默认 C:\\Program Files\\产品名）",
+                DriveChoice.Unknown,
+                "不确定：安装脚本在压缩资源里，静态读不到目录页；先运行向导看有没有“安装位置/更改”页，" +
+                "或试静默参数 /s /v\"INSTALLDIR=D:\\路径\"（各版本参数不同）",
+                new[]
+                {
+                    "命中 InstallShield 特征字符串",
+                    "未做深度逆向：目录页与默认路径由安装脚本决定",
+                },
+                path);
         }
 
         // 没有安装器特征时，检查是否是便携程序（例如 Sysinternals 工具）：直接复制运行，不存在安装位置问题。
@@ -371,7 +621,12 @@ public sealed class InstallerInspector
                     "无安装过程：直接放在任意目录运行",
                     DriveChoice.NotChangeable,
                     "无需安装：把程序文件复制到数据盘的工具目录即可，不占系统盘。",
-                    "命中特征：Sysinternals 便携程序", path);
+                    new[]
+                    {
+                        "命中 Sysinternals 便携程序特征",
+                        "没有安装过程，不存在安装位置问题",
+                    },
+                    path);
             }
         }
         catch
@@ -383,7 +638,12 @@ public sealed class InstallerInspector
             "无法离线判断默认目录",
             DriveChoice.Unknown,
             "不确定：请在安装向导里看有没有目录选择页；也可能只支持静默参数，需要查该软件文档。",
-            "未命中已知安装器特征（NSIS / Inno Setup / Squirrel）", path);
+            new[]
+            {
+                "未命中已知安装器特征（NSIS / Inno Setup / InstallShield / Squirrel / MSIX）",
+                "可运行向导观察有没有目录页，或查该软件的静默安装参数",
+            },
+            path);
     }
 
     private static InstallerAnalysis Classify(
@@ -391,7 +651,7 @@ public sealed class InstallerInspector
         string location,
         DriveChoice choice,
         string changeMethod,
-        string detail,
+        IReadOnlyList<string> evidence,
         string path) => new()
     {
         FilePath = path,
@@ -399,7 +659,8 @@ public sealed class InstallerInspector
         DefaultLocation = location,
         Choice = choice,
         ChangeMethod = changeMethod,
-        Detail = detail,
+        Detail = string.Join("；", evidence),
+        Evidence = evidence,
         Success = true,
     };
 

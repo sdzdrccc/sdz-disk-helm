@@ -939,8 +939,16 @@
                                             <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding InstallerMethodText}" FontSize="11.5"
                                                        Margin="0,0,0,6" TextWrapping="Wrap" />
                                             <TextBlock Grid.Row="5" Text="依据" Style="{StaticResource StatLabel}" Margin="0,0,0,6" />
-                                            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding InstallerDetailText}" FontSize="11"
-                                                       Foreground="{StaticResource TextSub}" Margin="0,0,0,6" TextWrapping="Wrap" />
+                                            <ItemsControl Grid.Row="5" Grid.Column="1" ItemsSource="{Binding InstallerEvidence}"
+                                                          Margin="0,0,0,6">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding StringFormat='· {0}'}" FontSize="11"
+                                                                   Foreground="{StaticResource TextSub}"
+                                                                   TextWrapping="Wrap" Margin="0,0,0,2" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
                                             <TextBlock Grid.Row="6" Text="本机已装" Style="{StaticResource StatLabel}" />
                                             <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding InstallerInstalledText}" FontSize="11"
                                                        Foreground="{StaticResource TextSub}" TextWrapping="Wrap" />
