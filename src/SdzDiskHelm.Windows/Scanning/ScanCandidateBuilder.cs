@@ -4,8 +4,8 @@ namespace SdzDiskHelm.Windows.Scanning;
 
 /// <summary>
 /// 选择快速扫描的目录级候选（设计文档 §3.2 / §7.1）：
-/// 系统卷扫描用户目录与应用数据根目录的子目录；其他卷扫描顶层目录。
-/// 候选之间不重叠，避免重复统计。
+/// 系统卷扫描根目录（排除系统目录）、用户目录与应用数据根目录的子目录；
+/// 其他卷扫描顶层目录。候选之间不重叠，避免重复统计。
 /// </summary>
 public static class ScanCandidateBuilder
 {
@@ -15,6 +15,24 @@ public static class ScanCandidateBuilder
         "Documents",
         "Application Data",
         "Local Settings",
+    };
+
+    /// <summary>系统盘根目录下不参与扫描的系统/受保护目录，避免把 Windows 等巨量目录当候选。</summary>
+    private static readonly string[] SystemRootSkip =
+    {
+        "Windows",
+        "Users",
+        "Program Files",
+        "Program Files (x86)",
+        "ProgramData",
+        "$Recycle.Bin",
+        "System Volume Information",
+        "Recovery",
+        "Boot",
+        "$WinREAgent",
+        "Documents and Settings",
+        "Config.Msi",
+        "MSOCache",
     };
 
     private static readonly string[] LocalContainersToExpand = { "Tencent", "Microsoft", "Google" };
@@ -54,6 +72,7 @@ public static class ScanCandidateBuilder
                 var local = Path.Combine(userProfile, "AppData", "Local");
                 var roaming = Path.Combine(userProfile, "AppData", "Roaming");
 
+                AddChildren(volume.RootPath, volume.Id, SystemRootSkip, Add);
                 AddChildren(userProfile, volume.Id, SystemVolumeSkip, Add);
                 AddChildren(local, volume.Id, LocalContainersToExpand, Add);
                 AddChildren(roaming, volume.Id, RoamingContainersToExpand, Add);

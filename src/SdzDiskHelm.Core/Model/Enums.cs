@@ -18,6 +18,7 @@ public enum ContentType
 public enum Confidence
 {
     Unknown,
+    Possible,
     Probable,
     Confirmed,
 }
@@ -84,6 +85,7 @@ public static class EnumText
     {
         Confidence.Confirmed => "确认",
         Confidence.Probable => "可能",
+        Confidence.Possible => "疑似",
         _ => "未知",
     };
 

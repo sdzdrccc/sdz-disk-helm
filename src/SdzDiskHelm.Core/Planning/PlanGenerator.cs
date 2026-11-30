@@ -93,6 +93,14 @@ public sealed class PlanGenerator
             };
         }
 
+        if (observation.Confidence == Confidence.Possible)
+        {
+            return Manual(
+                observation,
+                "归属为按位置推断的疑似结果，确认归属后才生成迁移建议。",
+                "点“确认归属”可升级为确定，随后自动重算方案。");
+        }
+
         if (!observation.Migratable)
         {
             return Manual(observation, "该内容被规则标记为不可迁移。", "需人工评估。");

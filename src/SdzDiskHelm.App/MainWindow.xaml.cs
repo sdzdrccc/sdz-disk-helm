@@ -11,6 +11,14 @@ public partial class MainWindow : Window
         DataContext = new MainViewModel();
     }
 
+    private void OnTreeSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        if (DataContext is MainViewModel vm)
+        {
+            vm.SelectNode(e.NewValue as DirNodeVm);
+        }
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         (DataContext as MainViewModel)?.Dispose();

@@ -10,6 +10,7 @@ using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Planning;
 using SdzDiskHelm.Core.Rules;
 using SdzDiskHelm.Windows.Apps;
+using SdzDiskHelm.Windows.Identification;
 using SdzDiskHelm.Windows.Init;
 using SdzDiskHelm.Windows.Scanning;
 using SdzDiskHelm.Windows.Storage;
@@ -51,6 +52,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private int _hiddenCount;
     private long _hiddenBytes;
     private double _coveragePercent;
+    private int _viewMode;
+    private DirNodeVm? _selectedNode;
+    private bool _showHiddenFolders = true;
     private string _coverageDetail = "尚未扫描";
     private string _lastScanText = "—";
 
@@ -80,6 +84,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OpenRepoCommand = new RelayCommand(_ => OpenRepository());
         ToggleShowAllCommand = new RelayCommand(_ => ShowAllItems = !ShowAllItems);
         SelectAllVolumesCommand = new RelayCommand(_ => SetAllScanVolumes(true));
+        ConfirmItemCommand = new RelayCommand(_ => ConfirmSelectedItem(), _ => CanConfirmSelected);
+        ViewCommand = new RelayCommand(p =>
+        {
+            if (p is not null && int.TryParse(p.ToString(), out var mode))
+            {
+                ViewMode = mode;
+            }
+        });
         ClearVolumesCommand = new RelayCommand(_ => SetAllScanVolumes(false));
 
         LoadRules();
@@ -92,6 +104,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<VolumeHeaderVm> MatrixHeaders { get; } = new();
     public ObservableCollection<VolumeFilterVm> VolumeFilters { get; } = new();
     public ObservableCollection<VolumeOptionVm> ScanVolumes { get; } = new();
+    public ObservableCollection<DirNodeVm> TreeRoots { get; } = new();
 
     public AsyncRelayCommand ScanCommand { get; }
     public RelayCommand CancelCommand { get; }
@@ -105,6 +118,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand OpenRepoCommand { get; }
     public RelayCommand ToggleShowAllCommand { get; }
     public RelayCommand SelectAllVolumesCommand { get; }
+    public RelayCommand ConfirmItemCommand { get; }
+    public RelayCommand ViewCommand { get; }
     public RelayCommand ClearVolumesCommand { get; }
 
     public bool IsScanning
@@ -198,8 +213,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (Set(ref _selectedItem, value))
             {
+                if (value is not null && !ReferenceEquals(SelectedNode?.Item, value))
+                {
+                    _selectedNode = null;
+                    OnPropertyChanged(nameof(SelectedNode));
+                    OnPropertyChanged(nameof(DetailHintText));
+                }
+
                 OnPropertyChanged(nameof(HasSelection));
+                OnPropertyChanged(nameof(CanConfirmSelected));
                 OpenSelectedFolderCommand.RaiseCanExecuteChanged();
+                ConfirmItemCommand.RaiseCanExecuteChanged();
             }
         }
     }
@@ -510,6 +534,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsScanning = true;
         HasScanned = false;
         Findings.Clear();
+        TreeRoots.Clear();
+        SelectedNode = null;
         SelectedItem = null;
         _items.Clear();
         _meta = null;
@@ -609,7 +635,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void ApplyMatches()
     {
-        var matcher = new RuleMatcher(_packs, BuildVariables(), _installed, _spec.Overrides);
+        var variables = BuildVariables();
+        var matcher = new RuleMatcher(_packs, variables, _installed, _spec.Overrides);
+        var describer = new DirectoryDescriber(variables);
 
         foreach (var observation in _observations)
         {
@@ -627,6 +655,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var match = matcher.Match(observation);
             if (match is null)
             {
+                var described = describer.Describe(observation, _installed);
+                if (described is null)
+                {
+                    continue;
+                }
+
+                observation.AppId = described.ApplicationId;
+                observation.AppName = described.ApplicationName;
+                observation.ContentType = described.ContentType;
+                observation.Confidence = described.Confidence;
+                observation.Purpose = described.Purpose;
+                observation.MatchEvidence = described.Evidence;
+                observation.Regenerable = described.Regenerable;
+                observation.Sensitivity = described.Sensitivity;
+                observation.Migratable = described.Migratable;
                 continue;
             }
 
@@ -696,9 +739,94 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         RaiseCommands();
     }
 
+    private void BuildTree(IReadOnlyList<PlanItem> matched)
+    {
+        TreeRoots.Clear();
+        var nodes = new Dictionary<string, DirNodeVm>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in matched)
+        {
+            var volume = _volumes.FirstOrDefault(v =>
+                string.Equals(v.Id, item.Observation.VolumeId, StringComparison.OrdinalIgnoreCase));
+            if (volume is null)
+            {
+                continue;
+            }
+
+            var rootKey = volume.RootPath.TrimEnd('\\');
+            if (!nodes.TryGetValue(rootKey, out var root))
+            {
+                root = new DirNodeVm(rootKey, rootKey, isRoot: true);
+                nodes[rootKey] = root;
+                TreeRoots.Add(root);
+            }
+
+            var relative = item.Observation.Path.Length > rootKey.Length
+                ? item.Observation.Path[rootKey.Length..].TrimStart('\\')
+                : "";
+            var parent = root;
+            var current = rootKey;
+
+            foreach (var part in relative.Split('\\', StringSplitOptions.RemoveEmptyEntries))
+            {
+                current += "\\" + part;
+                if (!nodes.TryGetValue(current, out var node))
+                {
+                    node = new DirNodeVm(part, current);
+                    nodes[current] = node;
+                    parent.Children.Add(node);
+                }
+
+                parent = node;
+            }
+
+            parent.Item = item;
+        }
+
+        foreach (var root in TreeRoots)
+        {
+            Aggregate(root, 0);
+        }
+    }
+
+    private static (long Bytes, int Count) Aggregate(DirNodeVm node, int depth)
+    {
+        long bytes = node.Item?.Observation.SizeBytes ?? 0;
+        var count = node.Item is null ? 0 : 1;
+
+        foreach (var child in node.Children)
+        {
+            var (childBytes, childCount) = Aggregate(child, depth + 1);
+            bytes += childBytes;
+            count += childCount;
+        }
+
+        node.SetTotals(bytes, count);
+        node.IsExpanded = depth <= 1 || node.Children.Count == 1;
+
+        if (node.Children.Count > 1)
+        {
+            var ordered = node.Children
+                .OrderByDescending(c => c.Item?.IsDotFolder == true)
+                .ThenByDescending(c => c.SizeBytes)
+                .ToList();
+            node.Children.Clear();
+            foreach (var child in ordered)
+            {
+                node.Children.Add(child);
+            }
+        }
+
+        return (bytes, count);
+    }
+
     private void ApplyFilter()
     {
-        var matched = _items.Where(MatchesFilter).ToList();
+        var matched = _items
+            .Where(MatchesFilter)
+            .Where(i => ShowHiddenFolders || !i.IsDotFolder)
+            .OrderBy(i => i.IsDotFolder ? 0 : 1)
+            .ToList();
 
         List<PlanItem> shown;
         if (ShowAllItems)
@@ -720,6 +848,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             Findings.Add(item);
         }
+
+        BuildTree(matched);
 
         OnPropertyChanged(nameof(IsFilterEmpty));
         OnPropertyChanged(nameof(HiddenCount));
@@ -820,6 +950,89 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         StatusText = "规范空目录初始化完成。";
         MessageBox.Show(builder.ToString(), "初始化结果", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    public int ViewMode
+    {
+        get => _viewMode;
+        set
+        {
+            if (Set(ref _viewMode, value))
+            {
+                OnPropertyChanged(nameof(IsListView));
+            }
+        }
+    }
+
+    public bool IsListView => ViewMode == 1;
+
+    public bool ShowHiddenFolders
+    {
+        get => _showHiddenFolders;
+        set
+        {
+            if (Set(ref _showHiddenFolders, value))
+            {
+                ApplyFilter();
+            }
+        }
+    }
+
+    public DirNodeVm? SelectedNode
+    {
+        get => _selectedNode;
+        private set
+        {
+            if (Set(ref _selectedNode, value))
+            {
+                OnPropertyChanged(nameof(DetailHintText));
+            }
+        }
+    }
+
+    public string DetailHintText => SelectedNode is { Item: null } node
+        ? $"{node.FullPath} · 包含 {node.ItemCount} 个已扫描目录，合计 {node.SizeText}。展开或选择其下的子目录查看七问方案。"
+        : "选中一条目录，查看七问方案：这是什么、在哪、为什么不符合规范、建议移到哪、置信度与风险、执行前准备、失败后恢复。";
+
+    public void SelectNode(DirNodeVm? node)
+    {
+        SelectedNode = node;
+        SelectedItem = node?.Item;
+        OnPropertyChanged(nameof(DetailHintText));
+    }
+
+    public bool CanConfirmSelected =>
+        SelectedItem is not null && SelectedItem.Confidence != Confidence.Confirmed;
+
+    private void ConfirmSelectedItem()
+    {
+        if (SelectedItem is not { } item)
+        {
+            return;
+        }
+
+        var observation = item.Observation;
+        var existing = _spec.Overrides.FirstOrDefault(o =>
+            string.Equals(PathVariables.Normalize(o.Path), PathVariables.Normalize(observation.Path),
+                StringComparison.OrdinalIgnoreCase));
+
+        if (existing is null)
+        {
+            existing = new PathOverride { Path = observation.Path };
+            _spec.Overrides.Add(existing);
+        }
+
+        existing.ApplicationId = observation.AppId ?? "";
+        existing.ApplicationName = observation.AppName ?? observation.DisplayName;
+        existing.ContentType = observation.ContentType == ContentType.Unknown
+            ? ContentType.UserData
+            : observation.ContentType;
+        existing.Note = "用户确认";
+
+        _specStore.Save(_spec);
+        ApplyMatches();
+        RecomputePlan(updateStatus: false);
+        StatusText = $"已确认归属：{existing.ApplicationName}（下次扫描直接使用）";
     }
 
     private void OpenSelectedFolder()

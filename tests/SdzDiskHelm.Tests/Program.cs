@@ -4,6 +4,7 @@ using SdzDiskHelm.Core.Export;
 using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Planning;
 using SdzDiskHelm.Core.Rules;
+using SdzDiskHelm.Windows.Identification;
 using SdzDiskHelm.Windows.Init;
 using SdzDiskHelm.Windows.Scanning;
 using SdzDiskHelm.Windows.Storage;
@@ -27,6 +28,7 @@ var tests = new List<(string Name, Action Body)>
     ("规范存储：未保存前不建目录", SpecStoreLazyDirectory),
     ("方案精简：大项阈值、Top N 与折叠统计", PlanCompaction),
     ("覆盖率：按体积统计已识别与未知", PlanCoverage),
+    ("目录识别：位置、签名、exe 元数据与已装应用", DirectoryDescriptions),
 };
 
 var failed = 0;
@@ -582,6 +584,97 @@ static void PlanCoverage()
     Check.Equal(603L * 1024 * 1024, coverage.KnownBytes);
     Check.Equal(350L * 1024 * 1024, coverage.UnknownBytes);
     Check.True(Math.Abs(coverage.Percent - 63.27) < 0.05, $"覆盖率应约 63.27%，实际 {coverage.Percent:0.00}");
+}
+
+static void DirectoryDescriptions()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-desc-" + Guid.NewGuid().ToString("N"));
+    var local = Path.Combine(root, "Local");
+    var roaming = Path.Combine(root, "Roaming");
+    var profile = Path.Combine(root, "Profile");
+    var docs = Path.Combine(profile, "Documents");
+    Directory.CreateDirectory(local);
+    Directory.CreateDirectory(roaming);
+    Directory.CreateDirectory(docs);
+
+    try
+    {
+        var browser = Path.Combine(roaming, "SomeBrowser");
+        Directory.CreateDirectory(browser);
+        File.WriteAllText(Path.Combine(browser, "History"), "x");
+        File.WriteAllText(Path.Combine(browser, "Cookies"), "x");
+
+        var project = Path.Combine(docs, "MyProject");
+        Directory.CreateDirectory(Path.Combine(project, ".git"));
+
+        var cache = Path.Combine(local, "Cachy");
+        Directory.CreateDirectory(Path.Combine(cache, "Cache"));
+        Directory.CreateDirectory(Path.Combine(cache, "GPUCache"));
+
+        var locationOnly = Path.Combine(local, "HuyaLive");
+        Directory.CreateDirectory(locationOnly);
+
+        var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["LOCALAPPDATA"] = local,
+            ["APPDATA"] = roaming,
+            ["USERPROFILE"] = profile,
+        };
+        var describer = new DirectoryDescriber(variables);
+
+        DirectoryObservation ObsAt(string path) => new() { Path = path };
+
+        var browserResult = describer.Describe(ObsAt(browser), Array.Empty<ApplicationInfo>());
+        Check.True(browserResult is not null, "浏览器目录应有推断结果");
+        Check.Equal(ContentType.UserData, browserResult!.ContentType);
+        Check.Equal(Confidence.Probable, browserResult.Confidence);
+
+        var projectResult = describer.Describe(ObsAt(project), Array.Empty<ApplicationInfo>());
+        Check.True(projectResult is not null, "项目目录应有推断结果");
+        Check.Equal(ContentType.Project, projectResult!.ContentType);
+
+        var cacheResult = describer.Describe(ObsAt(cache), Array.Empty<ApplicationInfo>());
+        Check.True(cacheResult is not null, "缓存目录应有推断结果");
+        Check.Equal(ContentType.Cache, cacheResult!.ContentType);
+        Check.True(cacheResult.Regenerable, "缓存目录应标记可重建");
+
+        var locationResult = describer.Describe(ObsAt(locationOnly), Array.Empty<ApplicationInfo>());
+        Check.True(locationResult is not null, "位置推断应有结果");
+        Check.Equal("HuyaLive", locationResult!.ApplicationName);
+        Check.Equal(ContentType.UserData, locationResult.ContentType);
+        Check.Equal(Confidence.Possible, locationResult.Confidence);
+
+        var installed = new List<ApplicationInfo>
+        {
+            new() { Id = "acme", DisplayName = "Acme Player", InstallLocation = "" },
+        };
+        var acmeDir = Path.Combine(root, "Elsewhere", "AcmePlayer");
+        Directory.CreateDirectory(acmeDir);
+        var installedResult = describer.Describe(ObsAt(acmeDir), installed);
+        Check.True(installedResult is not null, "已装应用名称应能匹配");
+        Check.Equal("Acme Player", installedResult!.ApplicationName);
+        Check.Equal(Confidence.Probable, installedResult.Confidence);
+
+        var notepad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe");
+        if (File.Exists(notepad))
+        {
+            var exeDir = Path.Combine(local, "Programs", "NoteApp");
+            Directory.CreateDirectory(exeDir);
+            File.Copy(notepad, Path.Combine(exeDir, "notepad.exe"));
+            var exeResult = describer.Describe(ObsAt(exeDir), Array.Empty<ApplicationInfo>());
+            Check.True(exeResult is not null, "含 exe 的目录应有结果");
+            Check.Equal(ContentType.Application, exeResult!.ContentType);
+            Check.Equal(Confidence.Probable, exeResult.Confidence);
+            Check.True(exeResult.ApplicationName.Length > 0, "应从 exe 元数据取得产品名");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- helpers
