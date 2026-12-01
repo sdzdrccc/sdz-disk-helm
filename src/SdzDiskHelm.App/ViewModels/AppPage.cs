@@ -7,6 +7,7 @@ public enum AppPage
     DiskSpec,
     NewPc,
     Export,
+    AppManager,
     Startup,
     ContextMenu,
     About,

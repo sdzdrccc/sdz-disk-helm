@@ -5,6 +5,7 @@ using SdzDiskHelm.Core.Export;
 using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Planning;
 using SdzDiskHelm.Core.Rules;
+using SdzDiskHelm.Windows.Apps;
 using SdzDiskHelm.Windows.Changes;
 using SdzDiskHelm.Windows.Identification;
 using SdzDiskHelm.Windows.Defaults;
@@ -55,6 +56,7 @@ var tests = new List<(string Name, Action Body)>
     ("启动项扫描：临时 Run 项可读出且状态正确", StartupScannerReadsTemporaryRunEntry),
     ("启动项扫描：计划任务与服务只读列表", TaskAndServiceScanTests),
     ("启动项扫描：注册表 Run 同命令去重", StartupDedupTests),
+    ("应用管理：已安装程序读取与过滤", InstalledAppListTests),
     ("助手协议：作业与结果往返", HelperProtocolTests),
     ("执行编排：用户范围应用与撤销", CoordinatorUserScopeTests),
     ("执行编排：UAC 取消零改动", CoordinatorUacCancelLeavesNoChanges),
@@ -1921,6 +1923,27 @@ static void StartupDedupTests()
 
     Check.True(duplicates.Count == 0, "注册表 Run 不应出现同命令重复：" + string.Join("; ", duplicates));
     Check.True(result.Entries.All(x => x.Name == x.Name.Trim()), "名称不应带首尾空格");
+}
+
+static void InstalledAppListTests()
+{
+    var warnings = new List<string>();
+    var apps = new InstalledAppListReader().Read(warnings);
+
+    Check.True(apps.Count > 0, "至少应读到几个已安装程序");
+    foreach (var app in apps)
+    {
+        Check.False(string.IsNullOrWhiteSpace(app.Name), "应用名称不应为空");
+        Check.True(app.Id.Length > 0, "应用应有唯一标识");
+        Check.True(app.SizeBytes >= 0, "占用大小不应为负");
+        Check.False(
+            app.Name.StartsWith("KB", StringComparison.OrdinalIgnoreCase)
+            && app.Name.Length > 2
+            && char.IsDigit(app.Name[2]),
+            $"KB 补丁不应出现：{app.Name}");
+    }
+
+    Check.True(apps.All(x => x.ScopeText is "全机" or "当前用户"));
 }
 
 static void HelperProtocolTests()

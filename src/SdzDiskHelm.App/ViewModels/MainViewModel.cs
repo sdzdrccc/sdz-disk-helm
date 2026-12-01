@@ -117,6 +117,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Startup = new StartupViewModel();
         ContextMenu = new ContextMenuViewModel();
+        Apps = new AppManagerViewModel();
     }
 
     public ObservableCollection<VolumeCardVm> VolumeCards { get; } = new();
@@ -152,6 +153,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand ClearVolumesCommand { get; }
     public StartupViewModel Startup { get; }
     public ContextMenuViewModel ContextMenu { get; }
+    public AppManagerViewModel Apps { get; }
 
     public bool IsScanning
     {
@@ -305,6 +307,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 {
                     ContextMenu.EnsureLoaded();
                 }
+                else if (value == AppPage.AppManager)
+                {
+                    Apps.EnsureLoaded();
+                }
             }
         }
     }
@@ -313,8 +319,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ? "变更需确认"
         : "只读扫描";
 
-    /// <summary>磁盘扫描进度条只属于磁盘页；启动项与右键菜单有自己的执行状态，不共用。</summary>
-    public bool ShowScanStatusBar => ActivePage is not (AppPage.Startup or AppPage.ContextMenu);
+    /// <summary>磁盘扫描进度条只属于磁盘页；启动项、右键菜单与应用管理有自己的执行状态，不共用。</summary>
+    public bool ShowScanStatusBar =>
+        ActivePage is not (AppPage.Startup or AppPage.ContextMenu or AppPage.AppManager);
 
     public string PageTitle => ActivePage switch
     {
@@ -323,6 +330,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         AppPage.NewPc => "新机规划",
         AppPage.Export => "导出报告",
         AppPage.Startup => "启动项",
+        AppPage.AppManager => "应用管理",
         AppPage.ContextMenu => "右键菜单",
         AppPage.About => "设置与关于",
         _ => "概览",
@@ -335,6 +343,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         AppPage.NewPc => "新电脑先改默认保存位置，再让安装与下载落到规范里的数据盘。",
         AppPage.Export => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
         AppPage.Startup => "这些是开机或登录时自动运行的程序与任务；关掉开关只阻止它自启，不会卸载软件。",
+        AppPage.AppManager => "已安装程序的版本、发布者与占用空间；按大小排序，点行展开看安装位置。",
         AppPage.ContextMenu => "右键菜单的来源、作用位置与启用状态；禁用只写阻止表，不改原注册表位置。",
         AppPage.About => "数据位置、规则包状态与版本信息。",
         _ => "本机固定磁盘的容量概况与扫描入口。",

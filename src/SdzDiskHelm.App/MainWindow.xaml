@@ -100,6 +100,15 @@
                             <TextBlock Text="导出报告" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
+                                 AutomationProperties.AutomationId="NavAppManager"
+                                 Command="{Binding NavigateCommand}" CommandParameter="AppManager"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=AppManager}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE71D;" Style="{StaticResource NavGlyph}" />
+                            <TextBlock Text="应用管理" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
 
                     <TextBlock Text="系统" Style="{StaticResource NavGroup}" />
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
@@ -1132,6 +1141,11 @@
                                        Style="{StaticResource SubText}" Margin="0,4,0,0" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
+                </Grid>
+
+                <!-- 应用管理 -->
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=AppManager}">
+                    <views:AppManagerView DataContext="{Binding Apps}" />
                 </Grid>
 
                 <!-- 启动项 -->
