@@ -85,7 +85,16 @@ public sealed class StartupEntryVm : ObservableObject
 
     public StartupEntry Entry { get; }
 
-    public string Name => Entry.Name;
+    /// <summary>
+    /// 显示名：注册表值名像包名（如 com.ymm.qwenwork.desktop.win）时改用程序自带的文件说明，
+    /// 否则用原名。原始值名在详情里保留。
+    /// </summary>
+    public string Name => UseDescriptionAsName ? FileDescriptionText : Entry.Name;
+
+    private bool UseDescriptionAsName =>
+        FileDescriptionText.Length > 0
+        && !Entry.Name.Contains(' ')
+        && Entry.Name.Count(c => c == '.') >= 2;
     public string Command => Entry.Command;
     public string SourceText => Entry.Source switch
     {
@@ -213,6 +222,11 @@ public sealed class StartupEntryVm : ObservableObject
         if (FileDescriptionText.Length > 0)
         {
             rows.Add(new("文件说明", FileDescriptionText));
+        }
+
+        if (UseDescriptionAsName)
+        {
+            rows.Add(new("注册表项名", Entry.Name));
         }
 
         rows.Add(new("版本", VersionText.Length > 0 ? VersionText : "未读取到"));

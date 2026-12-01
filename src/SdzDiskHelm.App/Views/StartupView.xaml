@@ -110,6 +110,7 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="30" />
                                         <ColumnDefinition Width="56" />
+                                        <ColumnDefinition Width="28" />
                                     </Grid.ColumnDefinitions>
 
                                     <Grid Grid.Column="0" Width="26" Height="26" VerticalAlignment="Center"
@@ -144,9 +145,12 @@
                                                Margin="0,0,8,0"
                                                Visibility="{Binding ShowRisk, Converter={StaticResource BoolToVis}}" />
 
-                                    <ToggleButton Grid.Column="5" Style="{StaticResource ChevronToggle}"
-                                                  IsChecked="{Binding IsExpanded}" VerticalAlignment="Center"
-                                                  ToolTip="展开详情" />
+                                    <Button Grid.Column="5" Style="{StaticResource IconButton}"
+                                            Command="{Binding DataContext.OpenLocationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}">
+                                        <TextBlock Text="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                   FontSize="14" Foreground="{StaticResource TextSub}" />
+                                    </Button>
 
                                     <CheckBox Grid.Column="6" Style="{StaticResource FluentSwitch}"
                                               VerticalAlignment="Center" HorizontalAlignment="Right"
@@ -154,6 +158,10 @@
                                               IsEnabled="{Binding CanToggle}"
                                               Command="{Binding DataContext.ToggleOneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                               CommandParameter="{Binding}" />
+
+                                    <ToggleButton Grid.Column="7" Style="{StaticResource ChevronToggle}"
+                                                  IsChecked="{Binding IsExpanded}" VerticalAlignment="Center"
+                                                  ToolTip="展开详情" />
                                 </Grid>
 
                                 <Border Background="#FAFBFD" BorderBrush="{StaticResource CardBorder}"
@@ -177,11 +185,6 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
-                                        <Button Content="打开所在位置" Style="{StaticResource GhostButton}"
-                                                Padding="10,4" FontSize="11" HorizontalAlignment="Left"
-                                                Margin="0,8,0,0"
-                                                Command="{Binding DataContext.OpenLocationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
