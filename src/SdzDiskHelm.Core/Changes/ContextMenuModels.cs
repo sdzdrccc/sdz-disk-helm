@@ -41,6 +41,9 @@ public sealed class ContextMenuItem
     /// <summary>阻止表里有该 CLSID，但注册表中已找不到对应扩展——残留条目，可清理恢复。</summary>
     public bool IsOrphan { get; init; }
 
+    /// <summary>注册项仍在，但它指向的组件文件已经不存在——失效扩展，右键点了也没有反应。</summary>
+    public bool IsMissingComponent { get; init; }
+
     public string Location { get; init; } = "";
     public ChangeTarget? Target { get; init; }
     public ChangeValue Before { get; init; } = new() { Exists = false };

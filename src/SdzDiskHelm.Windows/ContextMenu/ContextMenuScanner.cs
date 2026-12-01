@@ -176,6 +176,7 @@ public sealed class ContextMenuScanner
                 var isBlocked = blocked.TryGetValue(clsid, out var before);
                 var executable = ResolveInprocServer(clsid);
                 var publisher = CleanPublisher(_trust.ReadPublisher(executable));
+                var missing = executable.Length > 0 && !File.Exists(executable);
 
                 result.Items.Add(new ContextMenuItem
                 {
@@ -190,6 +191,7 @@ public sealed class ContextMenuScanner
                     IsEnabled = !isBlocked,
                     CanToggle = true,
                     IsOrphan = false,
+                    IsMissingComponent = missing,
                     Location = HiveText(hive) + @"\" + keyPath + @"\" + name,
                     Target = BlockedTarget(clsid),
                     Before = isBlocked ? before! : new ChangeValue { Exists = false },
@@ -210,7 +212,7 @@ public sealed class ContextMenuScanner
         }
     }
 
-    private static void ReadStaticVerbs(
+    private void ReadStaticVerbs(
         RegistryHive hive,
         RegistryView view,
         ChangeScope scope,
@@ -251,6 +253,14 @@ public sealed class ContextMenuScanner
                 var legacy = ReadValue(verbKey, "LegacyDisable");
                 var display = ReadDisplayName(verbKey, verb);
                 var command = ReadVerbCommand(verbKey);
+                // 静态动词没有 InprocServer32，从 command 里取可执行文件再读发布者，分组才有意义。
+                var executable = StartupCommandParser.ExtractExecutable(command) ?? "";
+                if (executable.Length == 0)
+                {
+                    executable = ResolveBareExecutable(command);
+                }
+
+                var publisher = CleanPublisher(_trust.ReadPublisher(executable));
                 var target = new ChangeTarget
                 {
                     Kind = ChangeKind.ClassicContextMenu,
@@ -275,8 +285,8 @@ public sealed class ContextMenuScanner
                     Kind = ContextMenuKind.StaticVerb,
                     Place = place,
                     Scope = scope,
-                    ExecutablePath = "",
-                    Publisher = "",
+                    ExecutablePath = executable,
+                    Publisher = publisher,
                     IsEnabled = !legacy.Exists,
                     CanToggle = true,
                     IsOrphan = false,
@@ -357,22 +367,28 @@ public sealed class ContextMenuScanner
 
     private static string ResolveInprocServer(string clsid)
     {
-        try
+        // 32 位扩展的 CLSID 只注册在 Wow6432Node，必须两个视图都查。
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
         {
-            using var classes = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Default);
-            using var key = classes.OpenSubKey($@"CLSID\{clsid}\InprocServer32");
-            var path = key?.GetValue(null) as string;
-            if (string.IsNullOrWhiteSpace(path))
+            try
             {
-                return "";
-            }
+                using var classes = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, view);
+                using var key = classes.OpenSubKey($@"CLSID\{clsid}\InprocServer32");
+                var path = key?.GetValue(null) as string;
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    continue;
+                }
 
-            return Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+                return Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+            {
+                // 换下一个视图继续试。
+            }
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
-        {
-            return "";
-        }
+
+        return "";
     }
 
     private static string ReadDisplayName(RegistryKey verbKey, string fallback)
@@ -394,6 +410,32 @@ public sealed class ContextMenuScanner
     {
         using var command = verbKey.OpenSubKey("command");
         return command?.GetValue(null) as string ?? "";
+    }
+
+    /// <summary>
+    /// 有些动词直接写 `notepad.exe %1`，没有目录部分。补成 System32 下的完整路径，
+    /// 这样才读得到发布者；解析不出就返回空，不硬猜。
+    /// </summary>
+    private static string ResolveBareExecutable(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return "";
+        }
+
+        var first = command.Trim().Trim('"').Split(' ', 2)[0];
+        if (!first.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+
+        if (first.Contains('\\') || first.Contains('/'))
+        {
+            return first;
+        }
+
+        var candidate = Path.Combine(Environment.SystemDirectory, first);
+        return File.Exists(candidate) ? candidate : "";
     }
 
     private static ChangeValue ReadValue(RegistryKey key, string name)

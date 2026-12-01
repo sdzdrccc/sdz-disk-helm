@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Data;
 using SdzDiskHelm.Core.Changes;
 using SdzDiskHelm.Windows.Changes;
 using SdzDiskHelm.Windows.ContextMenu;
@@ -24,6 +26,7 @@ public sealed class ContextMenuViewModel : ObservableObject
     private ContextMenuEntryVm? _selected;
     private string _resultText = "";
     private ChangeSet? _lastChangeSet;
+    private bool _groupByApp;
 
     public ContextMenuViewModel()
     {
@@ -44,6 +47,7 @@ public sealed class ContextMenuViewModel : ObservableObject
             new("残留项", null, orphanOnly: true),
         };
         _selectedCategory = Categories[0];
+        EntriesView = CollectionViewSource.GetDefaultView(VisibleEntries);
 
         ScanCommand = new AsyncRelayCommand(ScanAsync, () => !IsBusy);
         SelectAllCommand = new RelayCommand(_ => SetAll(true));
@@ -63,6 +67,21 @@ public sealed class ContextMenuViewModel : ObservableObject
 
     public ObservableCollection<ContextMenuCategoryVm> Categories { get; }
     public ObservableCollection<ContextMenuEntryVm> VisibleEntries { get; } = new();
+
+    /// <summary>列表视图；开启“按应用分组”后按发布者分组显示。</summary>
+    public ICollectionView EntriesView { get; }
+
+    public bool GroupByApp
+    {
+        get => _groupByApp;
+        set
+        {
+            if (Set(ref _groupByApp, value))
+            {
+                ApplyGrouping();
+            }
+        }
+    }
 
     public AsyncRelayCommand ScanCommand { get; }
     public RelayCommand SelectAllCommand { get; }
@@ -271,6 +290,16 @@ public sealed class ContextMenuViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyText));
         NotifyCounts();
+    }
+
+    private void ApplyGrouping()
+    {
+        EntriesView.GroupDescriptions.Clear();
+        if (_groupByApp)
+        {
+            EntriesView.GroupDescriptions.Add(
+                new PropertyGroupDescription(nameof(ContextMenuEntryVm.AppGroupName)));
+        }
     }
 
     private void NotifyCounts()

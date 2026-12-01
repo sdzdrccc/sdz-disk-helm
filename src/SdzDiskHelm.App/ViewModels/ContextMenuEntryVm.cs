@@ -45,6 +45,16 @@ public sealed class ContextMenuEntryVm : ObservableObject
                 : Item.ExecutablePath.Length > 0 ? Item.ExecutablePath : "未登记组件路径")
             : Item.Location;
 
+    /// <summary>按应用分组的组名：发布者 &gt; 可执行文件名 &gt; 未识别来源；组件缺失的单独成组。</summary>
+    public string AppGroupName =>
+        Item.IsMissingComponent
+            ? "组件缺失的扩展"
+            : Item.Publisher.Length > 0
+                ? Item.Publisher
+                : Item.ExecutablePath.Length > 0
+                    ? System.IO.Path.GetFileNameWithoutExtension(Item.ExecutablePath)
+                    : "未识别来源";
+
     public string PlaceText => Item.Place switch
     {
         ContextMenuPlace.AllFiles => "文件",
@@ -74,13 +84,17 @@ public sealed class ContextMenuEntryVm : ObservableObject
         ? "#D64545"
         : Item.Kind == ContextMenuKind.ShellExtension ? "#2F6BFF" : "#0E9F6E";
 
-    public string StateText => !Item.IsEnabled
-        ? (Item.IsOrphan ? "残留" : "已禁用")
-        : "已启用";
+    public string StateText => Item.IsMissingComponent
+        ? "组件缺失"
+        : !Item.IsEnabled
+            ? (Item.IsOrphan ? "残留" : "已禁用")
+            : "已启用";
 
-    public string StateBrush => Item.IsOrphan ? "#D64545" : "#98A2B3";
+    public string StateBrush => Item.IsMissingComponent
+        ? "#C27803"
+        : Item.IsOrphan ? "#D64545" : "#98A2B3";
 
-    public bool ShowDisabledBadge => !Item.IsEnabled;
+    public bool ShowDisabledBadge => !Item.IsEnabled || Item.IsMissingComponent;
     public bool CanToggle => Item.CanToggle;
 
     public string DetailText
