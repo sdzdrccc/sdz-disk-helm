@@ -91,10 +91,22 @@ public sealed class StartupEntryVm : ObservableObject
     /// </summary>
     public string Name => UseDescriptionAsName ? FileDescriptionText : Entry.Name;
 
+    /// <summary>
+    /// 名称下方补一行程序名：值名是 ctfmon、WpsUpdateLogonTask 这类技术名时，
+    /// 让用户直接看到“腾讯电脑管家”“WPS Office”这样的可读名。与主名相同则不显示。
+    /// </summary>
+    public string SubtitleText =>
+        FileDescriptionText.Length > 0
+        && !string.Equals(FileDescriptionText, Name, StringComparison.OrdinalIgnoreCase)
+            ? FileDescriptionText
+            : "";
+
+    public bool HasSubtitle => SubtitleText.Length > 0;
+
     private bool UseDescriptionAsName =>
         FileDescriptionText.Length > 0
         && !Entry.Name.Contains(' ')
-        && Entry.Name.Count(c => c == '.') >= 2;
+        && Entry.Name.Count(c => c == '.') >= 1;
     public string Command => Entry.Command;
     public string SourceText => Entry.Source switch
     {

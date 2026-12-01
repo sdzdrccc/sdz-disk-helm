@@ -126,9 +126,14 @@
                                         </Border>
                                     </Grid>
 
-                                    <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                               Margin="4,0,10,0" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,10,0">
+                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding SubtitleText}" FontSize="11"
+                                                   Foreground="{StaticResource TextFaint}"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                                                   Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
 
                                     <Border Grid.Column="2" Style="{StaticResource Chip}" VerticalAlignment="Center"
                                             Margin="0,0,8,0">
