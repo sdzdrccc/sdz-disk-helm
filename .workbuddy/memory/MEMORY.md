@@ -2,14 +2,15 @@
 
 ## 交付与打包
 
-- ★ **只出 FDD 单文件包**，不打自包含包（2026-12-01 大人确认）。
-  产物：`publish/SdzDiskHelm-<版本>-win-x64-fdd.zip` + 同名 `-SHA256.txt`。
+- ★ **只出 `SdzDiskHelm.exe` 本体**，不打 zip、不打自包含包（2026-12-01 大人确认两次：先「只要 fdd 安装包」，再「只要出 exe 文件」）。
 - 发布命令：
   `dotnet publish src/SdzDiskHelm.App -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish/win-x64-fdd`
-  发布后删掉输出目录里的 `*.pdb`（调试符号，不进分发包）。
+  产物即 `publish/win-x64-fdd/SdzDiskHelm.exe`（单文件）。
+- ★ **exe 独立可运行**，已实测：空目录只放 exe 也能正常启动；`rules/` 只是 schema 与示例，供规则作者参考，运行不依赖。
+- 发布后删掉输出目录里的 `*.pdb`（调试符号，不进交付）。
 - ★ **先提交代码，再 publish**：exe 的 ProductVersion 会写入 git 提交号，未提交或增量编译会带旧 hash。
   必要时 `dotnet clean` + 删 `src/SdzDiskHelm.App/obj/Release/net10.0-windows/win-x64` 再发。
-- FDD 包依赖目标机安装 .NET 10 Desktop Runtime；解压即用，不需要安装程序。
+- FDD 形态依赖目标机安装 .NET 10 Desktop Runtime。
 
 ## 版本
 
