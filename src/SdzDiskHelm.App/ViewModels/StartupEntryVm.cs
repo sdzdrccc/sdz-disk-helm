@@ -125,10 +125,13 @@ public sealed class StartupEntryVm : ObservableObject
     }
 
     /// <summary>系统自带项：发布者为微软，或可执行文件位于 Windows 目录下。</summary>
+    /// <summary>
+    /// 是否系统自带项。只看程序是否位于 Windows 目录，与「建议保留」的判定保持一致；
+    /// 不再按发布者判断，否则 OneDrive 这类微软应用会被判成系统项、却又能关，自相矛盾。
+    /// </summary>
     public bool IsSystemEntry =>
-        Entry.Publisher.Contains("Microsoft", StringComparison.OrdinalIgnoreCase)
-        || (Entry.ExecutablePath is { Length: > 0 } path
-            && path.StartsWith(WindowsRoot, StringComparison.OrdinalIgnoreCase));
+        Entry.ExecutablePath is { Length: > 0 } path
+        && path.StartsWith(WindowsRoot, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>行首徽标：没有图标提取，用来源单字区分，避免依赖字形字体。</summary>
     public string BadgeText => Entry.Source switch

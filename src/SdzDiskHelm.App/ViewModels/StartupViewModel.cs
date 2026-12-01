@@ -24,8 +24,8 @@ public sealed class StartupViewModel : ObservableObject
     private int _filterIndex;
     private StartupEntryVm? _selected;
     private string _searchText = "";
-    private bool _showSystemItems = true;
-    private bool _groupByAdvice;
+    private bool _showSystemItems;
+    private bool _groupByAdvice = true;
 
     public StartupViewModel()
     {
@@ -41,6 +41,8 @@ public sealed class StartupViewModel : ObservableObject
         });
         ToggleOneCommand = new AsyncRelayCommand<StartupEntryVm>(ToggleOneAsync, _ => !IsBusy);
         EntriesView = CollectionViewSource.GetDefaultView(VisibleEntries);
+        // 默认按建议分组；分组描述要在视图建好后挂上，否则首屏不分组。
+        ApplyGrouping();
     }
 
     public ObservableCollection<StartupEntryVm> VisibleEntries { get; } = new();
