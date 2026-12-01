@@ -7,7 +7,6 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- 统计头 -->
@@ -22,6 +21,9 @@
                            VerticalAlignment="Center" />
                 <TextBlock Text="{Binding EnabledCount}" FontSize="15" FontWeight="SemiBold"
                            Foreground="{StaticResource Accent}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{StaticResource TextFaint}"
+                           VerticalAlignment="Center" Margin="14,0,0,2" TextTrimming="CharacterEllipsis"
+                           MaxWidth="260" ToolTip="{Binding StatusText}" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -55,10 +57,6 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button Content="全选" Style="{StaticResource GhostButton}" Padding="10,5" FontSize="12"
-                        Command="{Binding SelectAllCommand}" />
-                <Button Content="清空" Style="{StaticResource GhostButton}" Padding="10,5" FontSize="12"
-                        Margin="6,0,10,0" Command="{Binding ClearSelectionCommand}" />
                 <TextBox Style="{StaticResource SearchBox}" Width="220"
                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
             </StackPanel>
@@ -101,7 +99,6 @@
                             <StackPanel Background="Transparent" MouseLeftButtonUp="OnRowClick">
                                 <Grid Margin="4,5">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="28" />
                                         <ColumnDefinition Width="32" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -110,10 +107,7 @@
                                         <ColumnDefinition Width="56" />
                                     </Grid.ColumnDefinitions>
 
-                                    <CheckBox Grid.Column="0" Style="{StaticResource CheckCell}"
-                                              IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanToggle}" />
-
-                                    <Grid Grid.Column="1" Width="26" Height="26" VerticalAlignment="Center"
+                                    <Grid Grid.Column="0" Width="26" Height="26" VerticalAlignment="Center"
                                           HorizontalAlignment="Left">
                                         <Image Source="{Binding Icon}" Width="24" Height="24"
                                                RenderOptions.BitmapScalingMode="HighQuality"
@@ -126,29 +120,26 @@
                                         </Border>
                                     </Grid>
 
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,10,0">
-                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Command}" Foreground="{StaticResource TextFaint}"
-                                                   FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                               Margin="4,0,10,0" />
 
-                                    <Border Grid.Column="3" Style="{StaticResource Chip}" VerticalAlignment="Center"
+                                    <Border Grid.Column="2" Style="{StaticResource Chip}" VerticalAlignment="Center"
                                             Margin="0,0,8,0">
                                         <TextBlock Text="{Binding SourceText}" FontSize="11"
                                                    Foreground="{StaticResource TextSub}" />
                                     </Border>
 
-                                    <TextBlock Grid.Column="4" Text="{Binding RiskText}" FontSize="11"
+                                    <TextBlock Grid.Column="3" Text="{Binding RiskText}" FontSize="11"
                                                Foreground="{StaticResource Warn}" VerticalAlignment="Center"
                                                Margin="0,0,8,0"
                                                Visibility="{Binding ShowRisk, Converter={StaticResource BoolToVis}}" />
 
-                                    <ToggleButton Grid.Column="5" Style="{StaticResource ChevronToggle}"
+                                    <ToggleButton Grid.Column="4" Style="{StaticResource ChevronToggle}"
                                                   IsChecked="{Binding IsExpanded}" VerticalAlignment="Center"
                                                   ToolTip="展开详情" />
 
-                                    <CheckBox Grid.Column="6" Style="{StaticResource FluentSwitch}"
+                                    <CheckBox Grid.Column="5" Style="{StaticResource FluentSwitch}"
                                               VerticalAlignment="Center" HorizontalAlignment="Right"
                                               IsChecked="{Binding IsEnabledNow, Mode=OneWay}"
                                               IsEnabled="{Binding CanToggle}"
@@ -199,28 +190,5 @@
             </Grid>
         </Border>
 
-        <!-- 批量操作 -->
-        <Border Grid.Row="3" Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
-                BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,10,0,0">
-            <DockPanel>
-                <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" Style="{StaticResource SubText}"
-                           VerticalAlignment="Center" MaxWidth="300" TextTrimming="CharacterEllipsis"
-                           ToolTip="{Binding StatusText}" Margin="12,0,0,0" />
-                <StackPanel Orientation="Horizontal">
-                    <Button Content="禁用选中" Style="{StaticResource PrimaryButton}" Padding="14,7" FontSize="12"
-                            Command="{Binding DisableSelectedCommand}" />
-                    <Button Content="启用选中" Style="{StaticResource GhostButton}" Padding="12,7" FontSize="12"
-                            Margin="8,0,0,0" Command="{Binding EnableSelectedCommand}" />
-                    <Button Content="撤销上次变更" Style="{StaticResource GhostButton}" Padding="12,7" FontSize="12"
-                            Margin="14,0,0,0" Command="{Binding UndoCommand}" />
-                    <Button Content="锁定本次" Style="{StaticResource GhostButton}" Padding="12,7" FontSize="12"
-                            Margin="8,0,0,0" Command="{Binding PinLastCommand}" />
-                    <Button Content="导出 Markdown" Style="{StaticResource GhostButton}" Padding="12,7" FontSize="12"
-                            Margin="14,0,0,0" Command="{Binding ExportMarkdownCommand}" />
-                    <Button Content="导出 JSON" Style="{StaticResource GhostButton}" Padding="12,7" FontSize="12"
-                            Margin="8,0,0,0" Command="{Binding ExportJsonCommand}" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
     </Grid>
 </UserControl>

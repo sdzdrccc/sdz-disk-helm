@@ -7,15 +7,12 @@ namespace SdzDiskHelm.App.ViewModels;
 
 public sealed class StartupEntryVm : ObservableObject
 {
-    private readonly Action? _selectionChanged;
-    private bool _isSelected;
     private bool _isEnabledNow;
     private bool _isExpanded;
 
-    public StartupEntryVm(StartupEntry entry, Action? selectionChanged = null)
+    public StartupEntryVm(StartupEntry entry)
     {
         Entry = entry;
-        _selectionChanged = selectionChanged;
         _isEnabledNow = entry.IsEnabled;
         Icon = AppIconLoader.Load(entry.ExecutablePath);
         VersionText = AppIconLoader.ReadVersion(entry.ExecutablePath);
@@ -42,18 +39,6 @@ public sealed class StartupEntryVm : ObservableObject
     }
 
     public StartupEntry Entry { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        set
-        {
-            if (Set(ref _isSelected, value))
-            {
-                _selectionChanged?.Invoke();
-            }
-        }
-    }
 
     public string Name => Entry.Name;
     public string Command => Entry.Command;
