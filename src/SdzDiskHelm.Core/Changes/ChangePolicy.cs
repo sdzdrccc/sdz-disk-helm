@@ -9,6 +9,59 @@ public static class ChangePolicy
     public const string StartupApprovedFolder =
         @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
 
+    /// <summary>Shell 扩展阻止表：写入以 CLSID 为名、空串为值的条目即可禁用对应扩展。</summary>
+    public const string ShellExtBlocked =
+        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
+
+    /// <summary>允许出现静态右键动词的 Classes 根，只认这几类，避免被指向任意注册表位置。</summary>
+    private static readonly string[] ShellMenuRoots =
+    {
+        "*",
+        "Directory",
+        @"Directory\Background",
+        "DesktopBackground",
+        "Drive",
+        "Folder",
+        "AllFilesystemObjects",
+        "LibraryFolder",
+    };
+
+    public static bool IsShellExtBlockedKey(string? keyPath) =>
+        string.Equals(keyPath, ShellExtBlocked, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>静态动词键格式：Software\Classes\&lt;根&gt;\shell\&lt;动词&gt;，动词不允许再分层。</summary>
+    public static bool IsShellVerbKeyPath(string? keyPath)
+    {
+        if (string.IsNullOrWhiteSpace(keyPath))
+        {
+            return false;
+        }
+
+        const string prefix = @"Software\Classes\";
+        if (!keyPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var rest = keyPath[prefix.Length..];
+        foreach (var root in ShellMenuRoots)
+        {
+            var head = root + @"\shell\";
+            if (!rest.StartsWith(head, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var verb = rest[head.Length..];
+            return verb.Length > 0
+                && !verb.Contains('\\')
+                && !verb.Contains("..")
+                && verb != ".";
+        }
+
+        return false;
+    }
+
     private static readonly HashSet<string> AllowedApprovedKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         StartupApprovedRun,
@@ -90,7 +143,10 @@ public static class ChangePolicy
             return false;
         }
 
-        if (target.Kind is not (ChangeKind.StartupApproval or ChangeKind.ScheduledTaskState))
+        if (target.Kind is not (ChangeKind.StartupApproval
+            or ChangeKind.ScheduledTaskState
+            or ChangeKind.ShellExtensionBlock
+            or ChangeKind.ClassicContextMenu))
         {
             reason = "本期不支持该变更类型。";
             return false;
@@ -114,6 +170,55 @@ public static class ChangePolicy
             if (string.IsNullOrWhiteSpace(registry.ValueName))
             {
                 reason = "值名不合法。";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (target.Kind == ChangeKind.ShellExtensionBlock)
+        {
+            var registry = target.Registry;
+            if (registry is null)
+            {
+                reason = "缺少注册表目标。";
+                return false;
+            }
+
+            if (!IsShellExtBlockedKey(registry.KeyPath))
+            {
+                reason = "目标不是 Shell 扩展阻止表。";
+                return false;
+            }
+
+            // 阻止表值名必须是 CLSID，避免被用来写任意值名。
+            if (!Guid.TryParse(registry.ValueName, out _))
+            {
+                reason = "阻止表的值名必须是 CLSID。";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (target.Kind == ChangeKind.ClassicContextMenu)
+        {
+            var registry = target.Registry;
+            if (registry is null)
+            {
+                reason = "缺少注册表目标。";
+                return false;
+            }
+
+            if (!string.Equals(registry.ValueName, "LegacyDisable", StringComparison.OrdinalIgnoreCase))
+            {
+                reason = "静态动词只允许写 LegacyDisable。";
+                return false;
+            }
+
+            if (!IsShellVerbKeyPath(registry.KeyPath))
+            {
+                reason = "目标不在右键菜单动词白名单内。";
                 return false;
             }
 

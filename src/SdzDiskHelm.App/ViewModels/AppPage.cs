@@ -8,5 +8,6 @@ public enum AppPage
     NewPc,
     Export,
     Startup,
+    ContextMenu,
     About,
 }

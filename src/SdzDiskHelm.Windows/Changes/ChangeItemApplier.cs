@@ -16,6 +16,8 @@ public sealed class ChangeItemApplier
         switch (item.Kind)
         {
             case ChangeKind.StartupApproval:
+            case ChangeKind.ShellExtensionBlock:
+            case ChangeKind.ClassicContextMenu:
                 ApplyRegistry(item, backupDirectory, undo);
                 break;
             case ChangeKind.ScheduledTaskState:
@@ -52,8 +54,8 @@ public sealed class ChangeItemApplier
                 return;
             }
 
-            // 批准表键在全新用户/精简系统上可能整个不存在：只对白名单键按需建键，其它键仍然拒绝。
-            key ??= CreateApprovedKey(target);
+            // 批准表或 Shell 扩展阻止表在精简系统上可能整个不存在：只对这两类白名单键按需建键。
+            key ??= CreateAllowedKey(target);
 
             if (next.Binary is not null)
             {
@@ -126,10 +128,11 @@ public sealed class ChangeItemApplier
         return baseKey.OpenSubKey(target.KeyPath, writable);
     }
 
-    // 只有批准表白名单键允许在缺失时创建；其它键保持“键不存在”的失败语义。
-    private static RegistryKey CreateApprovedKey(RegistryValueTarget target)
+    // 只有批准表与 Shell 扩展阻止表这类白名单键允许在缺失时创建；其它键保持“键不存在”的失败语义。
+    private static RegistryKey CreateAllowedKey(RegistryValueTarget target)
     {
-        if (!ChangePolicy.IsApprovedKeyPath(target.KeyPath))
+        if (!ChangePolicy.IsApprovedKeyPath(target.KeyPath)
+            && !ChangePolicy.IsShellExtBlockedKey(target.KeyPath))
         {
             throw new InvalidOperationException($"注册表键不存在：{target.KeyPath}");
         }

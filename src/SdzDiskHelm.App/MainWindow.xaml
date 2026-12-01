@@ -111,6 +111,15 @@
                             <TextBlock Text="启动项" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
+                                 AutomationProperties.AutomationId="NavContextMenu"
+                                 Command="{Binding NavigateCommand}" CommandParameter="ContextMenu"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=ContextMenu}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE712;" Style="{StaticResource NavGlyph}" />
+                            <TextBlock Text="右键菜单" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
 
                 </StackPanel>
             </DockPanel>
@@ -1128,6 +1137,11 @@
                 <!-- 启动项 -->
                 <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=Startup}">
                     <views:StartupView DataContext="{Binding Startup}" />
+                </Grid>
+
+                <!-- 右键菜单 -->
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=ContextMenu}">
+                    <views:ContextMenuView DataContext="{Binding ContextMenu}" />
                 </Grid>
             </Grid>
 

@@ -60,6 +60,8 @@ var tests = new List<(string Name, Action Body)>
     ("执行中断：结果文件可合并", CoordinatorRecoveryTests),
     ("执行中断：撤销结果按撤销合并", CoordinatorRecoveryUndoTests),
     ("变更导出：Markdown 含依据与撤销", ChangeSetExportTests),
+    ("右键菜单：阻止表与动词白名单", ContextMenuPolicyTests),
+    ("右键菜单：禁用写空值、恢复删值", ContextMenuChangeTests),
 };
 
 var failed = 0;
@@ -2232,6 +2234,131 @@ static void ChangeSetExportTests()
     Check.False(md.Contains("StartupApproval"), "Markdown 不应出现英文枚举 StartupApproval");
     Check.False(md.Contains("ScheduledTaskState"), "Markdown 不应出现英文枚举 ScheduledTaskState");
     Check.False(md.Contains("AllUsers"), "Markdown 不应出现英文枚举 AllUsers");
+}
+
+static void ContextMenuPolicyTests()
+{
+    const string clsid = "{11111111-2222-3333-4444-555555555555}";
+
+    Check.True(ChangePolicy.IsAllowed(new ChangeTarget
+    {
+        Kind = ChangeKind.ShellExtensionBlock,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.LocalMachine,
+            View = RegistryViewKind.Registry64,
+            KeyPath = ChangePolicy.ShellExtBlocked,
+            ValueName = clsid,
+        },
+    }, out _), "阻止表 + CLSID 应放行");
+
+    Check.False(ChangePolicy.IsAllowed(new ChangeTarget
+    {
+        Kind = ChangeKind.ShellExtensionBlock,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.LocalMachine,
+            View = RegistryViewKind.Registry64,
+            KeyPath = ChangePolicy.ShellExtBlocked,
+            ValueName = @"..\Run",
+        },
+    }, out _), "阻止表的值名必须是 CLSID");
+
+    Check.True(ChangePolicy.IsAllowed(new ChangeTarget
+    {
+        Kind = ChangeKind.ClassicContextMenu,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.CurrentUser,
+            View = RegistryViewKind.Default,
+            KeyPath = @"Software\Classes\Directory\shell\MyTool",
+            ValueName = "LegacyDisable",
+        },
+    }, out _), "已知根下的静态动词应放行");
+
+    Check.False(ChangePolicy.IsAllowed(new ChangeTarget
+    {
+        Kind = ChangeKind.ClassicContextMenu,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.LocalMachine,
+            View = RegistryViewKind.Registry64,
+            KeyPath = @"Software\Classes\CLSID\{11111111-2222-3333-4444-555555555555}\InprocServer32",
+            ValueName = "LegacyDisable",
+        },
+    }, out _), "任意 Classes 路径应拒绝");
+
+    Check.False(ChangePolicy.IsAllowed(new ChangeTarget
+    {
+        Kind = ChangeKind.ClassicContextMenu,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.CurrentUser,
+            View = RegistryViewKind.Default,
+            KeyPath = @"Software\Classes\*\shell\MyTool",
+            ValueName = "command",
+        },
+    }, out _), "动词键只允许写 LegacyDisable");
+}
+
+static void ContextMenuChangeTests()
+{
+    const string clsid = "{11111111-2222-3333-4444-555555555555}";
+    var item = new ContextMenuItem
+    {
+        Id = "shellex:test",
+        Name = "测试扩展",
+        Kind = ContextMenuKind.ShellExtension,
+        Place = ContextMenuPlace.AllFiles,
+        Scope = ChangeScope.AllUsers,
+        Clsid = clsid,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.ShellExtensionBlock,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.LocalMachine,
+                View = RegistryViewKind.Registry64,
+                KeyPath = ChangePolicy.ShellExtBlocked,
+                ValueName = clsid,
+            },
+        },
+        Before = new ChangeValue { Exists = false },
+    };
+
+    var disable = item.ToChangeItem(enable: false);
+    Check.Equal(ChangeKind.ShellExtensionBlock, disable.Kind);
+    Check.True(disable.After.Exists, "禁用应写入阻止条目");
+    Check.Equal("", disable.After.Text ?? "");
+    Check.False(disable.Before.Exists);
+    Check.True(ChangePolicy.IsAllowed(disable, out _));
+
+    var enable = item.ToChangeItem(enable: true);
+    Check.False(enable.After.Exists, "启用应删除阻止条目");
+
+    var verb = new ContextMenuItem
+    {
+        Id = "verb:test",
+        Name = "测试动词",
+        Kind = ContextMenuKind.StaticVerb,
+        Place = ContextMenuPlace.Directory,
+        Scope = ChangeScope.CurrentUser,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.ClassicContextMenu,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.CurrentUser,
+                View = RegistryViewKind.Default,
+                KeyPath = @"Software\Classes\Directory\shell\TestVerb",
+                ValueName = "LegacyDisable",
+            },
+        },
+    };
+
+    var verbDisable = verb.ToChangeItem(enable: false);
+    Check.Equal("LegacyDisable", verbDisable.Target!.Registry!.ValueName);
+    Check.True(ChangePolicy.IsAllowed(verbDisable, out _));
 }
 
 internal static class Check
