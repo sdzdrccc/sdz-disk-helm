@@ -293,6 +293,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(PageTitle));
                 OnPropertyChanged(nameof(PageSubtitle));
                 OnPropertyChanged(nameof(HeaderBadgeText));
+                OnPropertyChanged(nameof(ShowScanStatusBar));
 
                 if (value == AppPage.Startup)
                 {
@@ -303,6 +304,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public string HeaderBadgeText => ActivePage == AppPage.Startup ? "变更需确认" : "只读扫描";
+
+    /// <summary>磁盘扫描进度条只属于磁盘页；启动项页有自己的执行状态，不共用。</summary>
+    public bool ShowScanStatusBar => ActivePage != AppPage.Startup;
 
     public string PageTitle => ActivePage switch
     {

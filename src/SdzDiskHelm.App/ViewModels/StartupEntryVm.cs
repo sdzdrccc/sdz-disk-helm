@@ -7,11 +7,13 @@ public sealed class StartupEntryVm : ObservableObject
 {
     private readonly Action? _selectionChanged;
     private bool _isSelected;
+    private bool _isEnabledNow;
 
     public StartupEntryVm(StartupEntry entry, Action? selectionChanged = null)
     {
         Entry = entry;
         _selectionChanged = selectionChanged;
+        _isEnabledNow = entry.IsEnabled;
     }
 
     public StartupEntry Entry { get; }
@@ -32,12 +34,72 @@ public sealed class StartupEntryVm : ObservableObject
     public string Command => Entry.Command;
     public string SourceText => Entry.Source switch
     {
-        StartupSource.RegistryRun or StartupSource.RegistryRunOnce => "注册表",
+        StartupSource.RegistryRun or StartupSource.RegistryRunOnce => "注册表启动",
         StartupSource.StartupFolder => "启动文件夹",
         StartupSource.ScheduledTask => "计划任务",
         StartupSource.Service => "服务",
         _ => "其他",
     };
+
+    /// <summary>行内开关的显示值。变更确认被取消时用它复位，避免开关停在与实际相反的位置。</summary>
+    public bool IsEnabledNow
+    {
+        get => _isEnabledNow;
+        set => Set(ref _isEnabledNow, value);
+    }
+
+    /// <summary>系统自带项：发布者为微软，或可执行文件位于 Windows 目录下。</summary>
+    public bool IsSystemEntry =>
+        Entry.Publisher.Contains("Microsoft", StringComparison.OrdinalIgnoreCase)
+        || (Entry.ExecutablePath is { Length: > 0 } path
+            && path.StartsWith(WindowsRoot, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>行首徽标：没有图标提取，用来源单字区分，避免依赖字形字体。</summary>
+    public string BadgeText => Entry.Source switch
+    {
+        StartupSource.RegistryRun or StartupSource.RegistryRunOnce => "注",
+        StartupSource.StartupFolder => "启",
+        StartupSource.ScheduledTask => "任",
+        StartupSource.Service => "服",
+        _ => "其",
+    };
+
+    public string BadgeBackground => Entry.Source switch
+    {
+        StartupSource.RegistryRun or StartupSource.RegistryRunOnce => "#EAF0FF",
+        StartupSource.StartupFolder => "#E6F6EF",
+        StartupSource.ScheduledTask => "#FFF3E2",
+        StartupSource.Service => "#F0EDFE",
+        _ => "#F1F4FA",
+    };
+
+    public string BadgeForeground => Entry.Source switch
+    {
+        StartupSource.RegistryRun or StartupSource.RegistryRunOnce => "#2F6BFF",
+        StartupSource.StartupFolder => "#0E9F6E",
+        StartupSource.ScheduledTask => "#C27803",
+        StartupSource.Service => "#6B4EE6",
+        _ => "#6B7688",
+    };
+
+    /// <summary>风险只在“需留意”时占位，低/中风险不抢视线。</summary>
+    public bool ShowRisk => Entry.Risk == RiskLevel.High;
+
+    public bool Matches(string keyword) =>
+        Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+        || Command.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+        || PublisherText.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+        || SourceText.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+
+    private static readonly string WindowsRoot = BuildWindowsRoot();
+
+    private static string BuildWindowsRoot()
+    {
+        var dir = System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows);
+        return string.IsNullOrEmpty(dir)
+            ? "\0"
+            : dir.TrimEnd('\\') + "\\";
+    }
 
     public string ScopeText => Entry.Scope == ChangeScope.AllUsers ? "全机" : "当前用户";
     public string StateText => !Entry.StateKnown ? "状态未知" : Entry.IsEnabled ? "已启用" : "已禁用";

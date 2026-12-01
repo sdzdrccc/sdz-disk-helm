@@ -23,6 +23,8 @@ public sealed class StartupViewModel : ObservableObject
     private string _statusText = "尚未扫描";
     private int _filterIndex;
     private StartupEntryVm? _selected;
+    private string _searchText = "";
+    private bool _showSystemItems = true;
     private ChangeSet? _lastChangeSet;
     private string _resultText = "";
 
@@ -46,6 +48,7 @@ public sealed class StartupViewModel : ObservableObject
                 FilterIndex = index;
             }
         });
+        ToggleOneCommand = new AsyncRelayCommand<StartupEntryVm>(ToggleOneAsync, _ => !IsBusy);
     }
 
     public ObservableCollection<StartupEntryVm> VisibleEntries { get; } = new();
@@ -62,6 +65,7 @@ public sealed class StartupViewModel : ObservableObject
     public RelayCommand OpenLocationCommand { get; }
     public RelayCommand PinLastCommand { get; }
     public RelayCommand FilterCommand { get; }
+    public AsyncRelayCommand<StartupEntryVm> ToggleOneCommand { get; }
 
     public bool IsBusy
     {
@@ -109,6 +113,42 @@ public sealed class StartupViewModel : ObservableObject
         }
     }
 
+    /// <summary>列表搜索词：匹配名称、命令、发布者与来源文字。</summary>
+    public string SearchText
+    {
+        get => _searchText;
+        set
+        {
+            if (Set(ref _searchText, value))
+            {
+                ApplyFilter();
+            }
+        }
+    }
+
+    /// <summary>是否显示系统自带项（发布者为微软或位于 Windows 目录）。</summary>
+    public bool ShowSystemItems
+    {
+        get => _showSystemItems;
+        set
+        {
+            if (Set(ref _showSystemItems, value))
+            {
+                ApplyFilter();
+            }
+        }
+    }
+
+    public int AllCount => _all.Count;
+    public int EnabledCount => _all.Count(x => x.Entry.IsEnabled);
+    public int DisabledCount => _all.Count(x => !x.Entry.IsEnabled && x.Entry.StateKnown);
+    public int WarningCount => _all.Count(x => x.Entry.Risk == RiskLevel.High);
+
+    public string AllTabText => $"全部 {AllCount}";
+    public string EnabledTabText => $"已启用 {EnabledCount}";
+    public string DisabledTabText => $"已禁用 {DisabledCount}";
+    public string WarningTabText => $"需留意 {WarningCount}";
+
     public int FilterIndex
     {
         get => _filterIndex;
@@ -129,10 +169,13 @@ public sealed class StartupViewModel : ObservableObject
             if (Set(ref _selected, value))
             {
                 OnPropertyChanged(nameof(SelectedDetail));
+                OnPropertyChanged(nameof(HasSelection));
                 OpenLocationCommand.RaiseCanExecuteChanged();
             }
         }
     }
+
+    public bool HasSelection => _selected is not null;
 
     public string SelectedDetail => Selected?.DetailText ?? "选中一项查看命令、签名与来源。";
 
@@ -195,8 +238,19 @@ public sealed class StartupViewModel : ObservableObject
     private void ApplyFilter()
     {
         VisibleEntries.Clear();
+        var keyword = _searchText.Trim();
         foreach (var vm in _all)
         {
+            if (!_showSystemItems && vm.IsSystemEntry)
+            {
+                continue;
+            }
+
+            if (keyword.Length > 0 && !vm.Matches(keyword))
+            {
+                continue;
+            }
+
             var match = FilterIndex switch
             {
                 1 => vm.Entry.IsEnabled,
@@ -213,6 +267,19 @@ public sealed class StartupViewModel : ObservableObject
 
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyText));
+        NotifyCounts();
+    }
+
+    private void NotifyCounts()
+    {
+        OnPropertyChanged(nameof(AllCount));
+        OnPropertyChanged(nameof(EnabledCount));
+        OnPropertyChanged(nameof(DisabledCount));
+        OnPropertyChanged(nameof(WarningCount));
+        OnPropertyChanged(nameof(AllTabText));
+        OnPropertyChanged(nameof(EnabledTabText));
+        OnPropertyChanged(nameof(DisabledTabText));
+        OnPropertyChanged(nameof(WarningTabText));
     }
 
     private void SetAll(bool selected)
@@ -237,15 +304,41 @@ public sealed class StartupViewModel : ObservableObject
             return;
         }
 
+        await ApplyToggleAsync(chosen, enable);
+    }
+
+    /// <summary>行内开关：目标状态与当前相反，走同一套确认与变更流程。</summary>
+    private Task ToggleOneAsync(StartupEntryVm? vm)
+    {
+        if (vm is null || !vm.CanToggle)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ApplyToggleAsync(new List<StartupEntryVm> { vm }, !vm.Entry.IsEnabled);
+    }
+
+    private async Task ApplyToggleAsync(List<StartupEntryVm> chosen, bool enable)
+    {
         var adminCount = chosen.Count(x => x.Entry.Scope == ChangeScope.AllUsers
             || x.Entry.Source == StartupSource.ScheduledTask);
         var action = enable ? "启用" : "禁用";
-        var message = $"将{action} {chosen.Count} 项启动项"
-            + (adminCount > 0 ? $"（其中 {adminCount} 项需要管理员权限，会弹出一次 UAC）" : "")
-            + "。\n\n变更会先写入备份，完成后可以撤销。\n\n继续？";
+        var message = chosen.Count == 1
+            ? $"将{action}「{chosen[0].Name}」"
+              + (adminCount > 0 ? "（需要管理员权限，会弹出一次 UAC）" : "")
+              + "。\n\n变更会先写入备份，完成后可以撤销。\n\n继续？"
+            : $"将{action} {chosen.Count} 项启动项"
+              + (adminCount > 0 ? $"（其中 {adminCount} 项需要管理员权限，会弹出一次 UAC）" : "")
+              + "。\n\n变更会先写入备份，完成后可以撤销。\n\n继续？";
         if (MessageBox.Show(message, "确认变更", MessageBoxButton.OKCancel, MessageBoxImage.Warning)
             != MessageBoxResult.OK)
         {
+            // 取消时把开关拨回真实状态，别让界面显示一个没发生的变更。
+            foreach (var vm in chosen)
+            {
+                vm.IsEnabledNow = vm.Entry.IsEnabled;
+            }
+
             return;
         }
 
@@ -262,6 +355,10 @@ public sealed class StartupViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusText = $"执行失败：{ex.Message}";
+            foreach (var vm in chosen)
+            {
+                vm.IsEnabledNow = vm.Entry.IsEnabled;
+            }
         }
         finally
         {

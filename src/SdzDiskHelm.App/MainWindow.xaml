@@ -1132,7 +1132,8 @@
             </Grid>
 
             <!-- 状态栏 -->
-            <Grid Grid.Row="2" Margin="2,8,2,0">
+            <Grid Grid.Row="2" Margin="2,8,2,0"
+                  Visibility="{Binding ShowScanStatusBar, Converter={StaticResource BoolToVis}}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="180" />
                     <ColumnDefinition Width="*" />
