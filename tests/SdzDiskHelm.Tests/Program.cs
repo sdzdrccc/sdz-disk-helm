@@ -1889,9 +1889,23 @@ static void TaskAndServiceScanTests()
     }
 
     var services = new ServiceStartupReader().Read();
-    Check.True(services.Count > 0, "Windows 至少应有一个自动启动服务");
+    // 系统服务已被剔除，干净机器上可能一个第三方自动服务都没有，所以不硬断言数量。
     Check.True(services.All(x => !x.CanToggle));
     Check.True(services.All(x => x.Source == StartupSource.Service));
+    var windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+        .TrimEnd('\\') + Path.DirectorySeparatorChar;
+    foreach (var service in services)
+    {
+        var path = service.ExecutablePath ?? "";
+        Check.False(path.StartsWith(windowsDir, StringComparison.OrdinalIgnoreCase),
+            $"系统服务不应列出：{service.Name}");
+        Check.False(service.Name.StartsWith('@'), $"显示名不应是资源引用：{service.Name}");
+    }
+
+    if (services.Count == 0)
+    {
+        Console.WriteLine("  [WARN] 本机没有第三方自动启动服务");
+    }
 }
 
 static void HelperProtocolTests()
