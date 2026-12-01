@@ -113,6 +113,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         LoadRules();
         LoadVolumes();
         LoadDefaultLocations();
+
+        // 树图要先建好：TryLoadSnapshot 里会直接喂数据给它。
+        Treemap = new DiskTreemapViewModel();
         TryLoadSnapshot();
 
         Startup = new StartupViewModel();
@@ -154,6 +157,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public StartupViewModel Startup { get; }
     public ContextMenuViewModel ContextMenu { get; }
     public AppManagerViewModel Apps { get; }
+    public DiskTreemapViewModel Treemap { get; }
 
     public bool IsScanning
     {
@@ -326,6 +330,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string PageTitle => ActivePage switch
     {
         AppPage.Findings => "目录清单",
+        AppPage.DiskTreemap => "空间地图",
         AppPage.DiskSpec => "规范矩阵",
         AppPage.NewPc => "新机规划",
         AppPage.Export => "导出报告",
@@ -339,6 +344,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string PageSubtitle => ActivePage switch
     {
         AppPage.Findings => "按建议类型筛选，选中一行查看七问说明。",
+        AppPage.DiskTreemap => "每个方块是一个目录，面积代表占用空间；点方块进入下一层，颜色按内容类型区分。",
         AppPage.DiskSpec => "定义每块盘允许存放的内容类型；系统盘锁定为只放系统内容。",
         AppPage.NewPc => "新电脑先改默认保存位置，再让安装与下载落到规范里的数据盘。",
         AppPage.Export => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
@@ -666,6 +672,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             ApplyMatches();
             RecomputePlan(updateStatus: false);
+            Treemap.SetData(_observations);
 
             var migrate = _items.Count(i => i.Action == PlanAction.Migrate);
             var manual = _items.Count(i => i.Action == PlanAction.ManualReview);
@@ -743,6 +750,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnScanSelectionChanged();
         ApplyMatches();
         RecomputePlan(updateStatus: false);
+        Treemap.SetData(_observations);
         HasScanned = true;
 
         var migrate = _items.Count(i => i.Action == PlanAction.Migrate);

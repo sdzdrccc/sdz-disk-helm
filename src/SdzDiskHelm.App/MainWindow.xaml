@@ -74,6 +74,15 @@
                         </StackPanel>
                     </RadioButton>
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
+                                 AutomationProperties.AutomationId="NavDiskTreemap"
+                                 Command="{Binding NavigateCommand}" CommandParameter="DiskTreemap"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=DiskTreemap}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8B7;" Style="{StaticResource NavGlyph}" />
+                            <TextBlock Text="空间地图" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
                                  AutomationProperties.AutomationId="NavSpec"
                                  Command="{Binding NavigateCommand}" CommandParameter="DiskSpec"
                                  IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=DiskSpec}">
@@ -717,6 +726,11 @@
                         </Grid>
                         </ScrollViewer>
                     </Border>
+                </Grid>
+
+                <!-- 空间地图 -->
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=DiskTreemap}">
+                    <views:DiskTreemapView DataContext="{Binding Treemap}" />
                 </Grid>
 
                 <!-- 规范矩阵 -->

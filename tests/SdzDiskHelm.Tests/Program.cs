@@ -2,6 +2,7 @@
 using System.Text.Json;
 using SdzDiskHelm.Core.Changes;
 using SdzDiskHelm.Core.Export;
+using SdzDiskHelm.Core.Layout;
 using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Planning;
 using SdzDiskHelm.Core.Rules;
@@ -57,6 +58,7 @@ var tests = new List<(string Name, Action Body)>
     ("启动项扫描：计划任务与服务只读列表", TaskAndServiceScanTests),
     ("启动项扫描：注册表 Run 同命令去重", StartupDedupTests),
     ("应用管理：已安装程序读取与过滤", InstalledAppListTests),
+    ("空间地图：矩形树图布局", TreemapLayoutTests),
     ("助手协议：作业与结果往返", HelperProtocolTests),
     ("执行编排：用户范围应用与撤销", CoordinatorUserScopeTests),
     ("执行编排：UAC 取消零改动", CoordinatorUacCancelLeavesNoChanges),
@@ -1923,6 +1925,30 @@ static void StartupDedupTests()
 
     Check.True(duplicates.Count == 0, "注册表 Run 不应出现同命令重复：" + string.Join("; ", duplicates));
     Check.True(result.Entries.All(x => x.Name == x.Name.Trim()), "名称不应带首尾空格");
+}
+
+static void TreemapLayoutTests()
+{
+    var weights = new List<double> { 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 };
+    var bounds = new TreemapRect(0, 0, 1000, 600);
+    var rects = TreemapLayout.Squarify(weights, bounds);
+
+    Check.True(rects.Count == weights.Count, "每个权重都应有对应矩形");
+    Check.True(rects.All(r => r.Width > 0 && r.Height > 0), "矩形尺寸应为正");
+
+    var area = rects.Sum(r => r.Width * r.Height);
+    Check.True(Math.Abs(area - 1000 * 600) < 1, "矩形面积总和应等于画布面积");
+
+    Check.True(rects.All(r => r.X >= -0.01 && r.Y >= -0.01
+                              && r.X + r.Width <= 1000.01 && r.Y + r.Height <= 600.01),
+        "矩形不应超出画布");
+
+    var single = TreemapLayout.Squarify(new[] { 10d }, bounds);
+    Check.True(single.Count == 1 && single[0].Width == 1000 && single[0].Height == 600,
+        "单个权重应铺满画布");
+
+    var zeros = TreemapLayout.Squarify(new[] { 0d, 0d }, bounds);
+    Check.True(zeros.All(r => r.Width == 0 && r.Height == 0), "零权重不产生有效矩形");
 }
 
 static void InstalledAppListTests()
