@@ -61,6 +61,28 @@ public static class AppIconLoader
         }
     }
 
+    /// <summary>读文件说明（FileDescription），用于给用户一句“这是什么”。</summary>
+    public static string ReadDescription(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return "";
+        }
+
+        try
+        {
+            var text = FileVersionInfo.GetVersionInfo(path).FileDescription?.Trim() ?? "";
+            // 版本资源里的占位符不算说明。
+            return text.Length == 0 || text.Contains('<') || text.StartsWith("TODO", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : text;
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
     private static ImageSource? LoadCore(string path)
     {
         var info = new ShFileInfo();

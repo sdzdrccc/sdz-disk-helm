@@ -19,6 +19,7 @@ public sealed class StartupEntryVm : ObservableObject
         _isEnabledNow = entry.IsEnabled;
         Icon = AppIconLoader.Load(entry.ExecutablePath);
         VersionText = AppIconLoader.ReadVersion(entry.ExecutablePath);
+        FileDescriptionText = AppIconLoader.ReadDescription(entry.ExecutablePath);
         DetailRows = BuildDetailRows();
     }
 
@@ -27,6 +28,10 @@ public sealed class StartupEntryVm : ObservableObject
 
     public bool HasIcon => Icon is not null;
     public string VersionText { get; }
+
+    /// <summary>文件自带的说明文字，可读时用来回答“这是什么软件”。</summary>
+    public string FileDescriptionText { get; }
+
     public IReadOnlyList<DetailRow> DetailRows { get; }
 
     /// <summary>行内详情是否展开。</summary>
@@ -168,15 +173,38 @@ public sealed class StartupEntryVm : ObservableObject
 
     public bool CanToggle => Entry.CanToggle;
 
-    private IReadOnlyList<DetailRow> BuildDetailRows() => new List<DetailRow>
+    private IReadOnlyList<DetailRow> BuildDetailRows()
     {
-        new("版本", VersionText.Length > 0 ? VersionText : "未读取到"),
-        new("启动类型", $"{SourceText} · {ScopeText}"),
-        new("启动配置", SourceDetail),
-        new("启动命令", Command),
-        new("数字签名", SignatureText),
-        new("发布者", PublisherText),
-        new("状态", StateText),
+        var rows = new List<DetailRow>
+        {
+            new("这是什么", ExplainSource(Entry.Source)),
+        };
+
+        if (FileDescriptionText.Length > 0)
+        {
+            rows.Add(new("文件说明", FileDescriptionText));
+        }
+
+        rows.Add(new("版本", VersionText.Length > 0 ? VersionText : "未读取到"));
+        rows.Add(new("启动类型", $"{SourceText} · {ScopeText}"));
+        rows.Add(new("启动配置", SourceDetail));
+        rows.Add(new("启动命令", Command));
+        rows.Add(new("数字签名", SignatureText));
+        rows.Add(new("发布者", PublisherText));
+        rows.Add(new("状态", StateText));
+        return rows;
+    }
+
+    /// <summary>用白话说明这类启动项是怎么跑起来的，以及关掉之后会怎样。</summary>
+    private static string ExplainSource(StartupSource source) => source switch
+    {
+        StartupSource.RegistryRun => "登录后由系统自动运行的程序，写在注册表 Run 项里；关掉后仍可手动打开。",
+        StartupSource.RegistryRunOnce => "一次性自启程序，运行一次后系统会自动移除这条记录。",
+        StartupSource.StartupFolder => "启动文件夹里的快捷方式，登录后由系统自动运行；关掉不删除快捷方式。",
+        StartupSource.ScheduledTask => "登录或开机时由 Windows 任务计划程序自动触发；关掉不影响程序手动运行。",
+        StartupSource.Service => "后台服务，开机即启动并常驻运行；本期只读展示，不提供开关。",
+        StartupSource.PackagedStartupTask => "应用商店应用注册的自启任务。",
+        _ => "开机或登录时自动运行的项目。",
     };
 }
 

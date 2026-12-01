@@ -334,7 +334,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         AppPage.DiskSpec => "定义每块盘允许存放的内容类型；系统盘锁定为只放系统内容。",
         AppPage.NewPc => "新电脑先改默认保存位置，再让安装与下载落到规范里的数据盘。",
         AppPage.Export => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
-        AppPage.Startup => "开机自启的来源、状态与风险；禁用或启用前会先生成变更方案。",
+        AppPage.Startup => "这些是开机或登录时自动运行的程序与任务；关掉开关只阻止它自启，不会卸载软件。",
         AppPage.ContextMenu => "右键菜单的来源、作用位置与启用状态；禁用只写阻止表，不改原注册表位置。",
         AppPage.About => "数据位置、规则包状态与版本信息。",
         _ => "本机固定磁盘的容量概况与扫描入口。",

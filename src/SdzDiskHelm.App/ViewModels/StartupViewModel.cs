@@ -39,7 +39,7 @@ public sealed class StartupViewModel : ObservableObject
         UndoCommand = new AsyncRelayCommand(UndoAsync, () => FindUndoable() is not null && !IsBusy);
         ExportMarkdownCommand = new RelayCommand(_ => Export(json: false), _ => _lastChangeSet is not null);
         ExportJsonCommand = new RelayCommand(_ => Export(json: true), _ => _lastChangeSet is not null);
-        OpenLocationCommand = new RelayCommand(_ => OpenLocation(), _ => Selected is not null);
+        OpenLocationCommand = new RelayCommand(p => OpenLocation(p as StartupEntryVm));
         PinLastCommand = new RelayCommand(_ => PinLast(), _ => _lastChangeSet is not null);
         FilterCommand = new RelayCommand(p =>
         {
@@ -484,9 +484,9 @@ public sealed class StartupViewModel : ObservableObject
         }
     }
 
-    private void OpenLocation()
+    private void OpenLocation(StartupEntryVm? vm)
     {
-        var path = Selected?.Entry.ExecutablePath;
+        var path = vm?.Entry.ExecutablePath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
             MessageBox.Show("找不到该程序的文件位置。", "打开位置", MessageBoxButton.OK, MessageBoxImage.Information);
