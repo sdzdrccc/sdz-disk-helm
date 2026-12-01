@@ -121,10 +121,16 @@ public sealed class StoreAppReader
                 || package.Name.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase);
 
             var friendly = FriendlyName(package.Name);
+            // 清单里的显示名多是 ms-resource 资源引用，读不到中文；
+            // 只要映射表里有就用中文名，保证自带应用一眼能看懂。
+            var name = StoreAppNames.TryGet(package.Name, out var chinese)
+                ? chinese
+                : display.Length > 0 ? display : friendly;
+
             apps.Add(new InstalledApp
             {
                 Id = "store:" + package.Name,
-                Name = display.Length > 0 ? display : friendly,
+                Name = name,
                 Source = AppSource.Store,
                 Version = package.Version ?? "",
                 Publisher = package.PublisherDisplayName ?? "",
@@ -215,17 +221,20 @@ public sealed class StoreAppReader
 
     private static string RunPowerShell(string script)
     {
+        // 用 EncodedCommand 传脚本：多行脚本走 -Command 容易被引号与换行解析坏，进而卡住等输入。
+        // 只重定向 stdout；stderr 重定向却不读会撑满缓冲导致死锁。
         var info = new ProcessStartInfo("powershell.exe")
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
         };
         info.ArgumentList.Add("-NoProfile");
         info.ArgumentList.Add("-NonInteractive");
-        info.ArgumentList.Add("-Command");
-        info.ArgumentList.Add(script);
+        info.ArgumentList.Add("-EncodedCommand");
+        info.ArgumentList.Add(Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script)));
 
         using var process = Process.Start(info);
         if (process is null)
@@ -233,9 +242,25 @@ public sealed class StoreAppReader
             return "";
         }
 
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit(30000);
-        return output;
+        // 两个流都要读：只读 stdout 时 stderr 会撑满缓冲把子进程卡死；不读 stderr 又会把 CLIXML 打到控制台。
+        var outputTask = process.StandardOutput.ReadToEndAsync();
+        var errorTask = process.StandardError.ReadToEndAsync();
+        if (!Task.WaitAll(new Task[] { outputTask, errorTask }, 30000))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (Exception)
+            {
+                // 进程已退出时忽略。
+            }
+
+            return "";
+        }
+
+        process.WaitForExit(5000);
+        return outputTask.Result;
     }
 
     private sealed class AppxPackage
