@@ -1,0 +1,226 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using SdzDiskHelm.Core.Apps;
+
+namespace SdzDiskHelm.Windows.Apps;
+
+/// <summary>
+/// 读取 Microsoft Store / 系统自带的 UWP 应用（Appx/MSIX）。
+/// 注册表包仓库分不出「用户可见的应用」，会混进大量 Shell 内部组件，
+/// 所以这里用 Get-AppxPackage 取官方 SignatureKind，再按清单判断有没有开始菜单入口。
+/// </summary>
+public sealed class StoreAppReader
+{
+    private const string Script = """
+        [Console]::OutputEncoding=[System.Text.Encoding]::UTF8;
+        Get-AppxPackage |
+          Where-Object { -not $_.IsFramework -and $_.SignatureKind -in @('System','Store') } |
+          Select-Object Name,
+            @{N='Version'; E={ $_.Version.ToString() }},
+            InstallLocation,
+            @{N='SignatureKind'; E={ $_.SignatureKind.ToString() }},
+            PublisherDisplayName |
+          ConvertTo-Json -Compress
+        """;
+
+    /// <summary>系统内部组件：没有给用户用的入口，列表里不出现。</summary>
+    private static readonly string[] ComponentHints =
+    {
+        "Client.CBS", "Client.Core", "Client.OOBE", "Client.Photon", "OOBE", "Lock App",
+        "Text Service", "Broker", "AppRep", "Dialog", "Picker", "Eject", "Capture",
+        "Print", "Shell", "HAL", "Extension", "Share", "Context Menu", "App Ext",
+        "Speech", "Handwriting", "Credential", "Wallet", "Convert", "VCLibs", "NET.Native",
+        "UI.Xaml", "WinUI", "Package Manager Source", "Web Experience",
+        "immersivecontrolpanel",
+    };
+
+    /// <summary>厂商自带的 MSIX 包不算预装（这些包的发布者字段常为空，按包名与显示名过滤）。</summary>
+    private static readonly string[] VendorHints =
+    {
+        "ASUS", "ASUSTeK", "Realtek", "vivo", "Dell", "Lenovo", "HP Inc", "Acer", "MSI",
+        "Armoury", "Aura", "ROG", "NVIDIA",
+    };
+
+    public IReadOnlyList<InstalledApp> Read(List<string> warnings)
+    {
+        var apps = new List<InstalledApp>();
+        string json;
+        try
+        {
+            json = RunPowerShell(Script);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add($"读取 Store 应用失败：{ex.Message}");
+            return apps;
+        }
+
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return apps;
+        }
+
+        List<AppxPackage> packages;
+        try
+        {
+            packages = json.TrimStart().StartsWith('[')
+                ? JsonSerializer.Deserialize<List<AppxPackage>>(json, JsonOptions) ?? new List<AppxPackage>()
+                : new List<AppxPackage> { JsonSerializer.Deserialize<AppxPackage>(json, JsonOptions)! };
+        }
+        catch (JsonException ex)
+        {
+            warnings.Add($"解析 Store 应用失败：{ex.Message}");
+            return apps;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var package in packages)
+        {
+            if (string.IsNullOrWhiteSpace(package.Name) || !seen.Add(package.Name))
+            {
+                continue;
+            }
+
+            var haystack = package.Name + " " + (package.PublisherDisplayName ?? "");
+            if (ComponentHints.Any(hint => haystack.Contains(hint, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var display = ReadDisplayName(package.InstallLocation);
+            if (display is null)
+            {
+                // 清单里没有可显示的入口（AppListEntry=none），不是用户能打开的应用。
+                continue;
+            }
+
+            // 厂商包（Armoury Crate、AURA Creator、NVIDIA 控制面板）发布者字段常为空，用包名与显示名一起判。
+            var vendorTarget = haystack + " " + display;
+            if (VendorHints.Any(hint => vendorTarget.Contains(hint, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            apps.Add(new InstalledApp
+            {
+                Id = "store:" + package.Name,
+                Name = display.Length > 0 ? display : FriendlyName(package.Name),
+                Source = AppSource.Store,
+                Version = package.Version ?? "",
+                Publisher = package.PublisherDisplayName ?? "",
+                InstallLocation = package.InstallLocation ?? "",
+                SizeBytes = 0,
+                IsAllUsers = package.SignatureKind == "System",
+            });
+        }
+
+        return apps;
+    }
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    /// <summary>
+    /// 返回 null 表示这个包没有开始菜单入口；返回空串表示有入口但清单里是资源引用，交给包名兜底。
+    /// </summary>
+    private static string? ReadDisplayName(string? installLocation)
+    {
+        if (string.IsNullOrWhiteSpace(installLocation))
+        {
+            return null;
+        }
+
+        var path = Path.Combine(installLocation, "AppxManifest.xml");
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var doc = XDocument.Load(path);
+            var root = doc.Root;
+            if (root is null)
+            {
+                return null;
+            }
+
+            var ns = root.GetDefaultNamespace();
+            XNamespace uap = "http://schemas.microsoft.com/appx/manifest/uap/windows10";
+            XNamespace desktop = "http://schemas.microsoft.com/appx/manifest/desktop/windows10";
+
+            var application = root.Element(ns + "Applications")?.Elements(ns + "Application").FirstOrDefault();
+            if (application is null)
+            {
+                return null;
+            }
+
+            var visual = application.Element(uap + "VisualElements")
+                ?? application.Element(desktop + "VisualElements");
+            if (visual is null)
+            {
+                return null;
+            }
+
+            if (string.Equals(visual.Attribute("AppListEntry")?.Value, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var display = visual.Attribute("DisplayName")?.Value?.Trim() ?? "";
+            return display.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase) ? "" : display;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Microsoft.WindowsCalculator → Windows Calculator；Windows.Photos → Windows Photos。</summary>
+    private static string FriendlyName(string name)
+    {
+        var shortName = name.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
+            ? name["Microsoft.".Length..]
+            : name;
+        shortName = shortName.Replace('.', ' ');
+        return Regex.Replace(shortName, "(?<=[a-z0-9])(?=[A-Z])", " ");
+    }
+
+    private static string RunPowerShell(string script)
+    {
+        var info = new ProcessStartInfo("powershell.exe")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        info.ArgumentList.Add("-NoProfile");
+        info.ArgumentList.Add("-NonInteractive");
+        info.ArgumentList.Add("-Command");
+        info.ArgumentList.Add(script);
+
+        using var process = Process.Start(info);
+        if (process is null)
+        {
+            return "";
+        }
+
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit(30000);
+        return output;
+    }
+
+    private sealed class AppxPackage
+    {
+        public string? Name { get; set; }
+        public string? Version { get; set; }
+        public string? InstallLocation { get; set; }
+        public string? SignatureKind { get; set; }
+        public string? PublisherDisplayName { get; set; }
+    }
+}

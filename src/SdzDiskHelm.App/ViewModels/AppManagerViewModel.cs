@@ -173,7 +173,13 @@ public sealed class AppManagerViewModel : ObservableObject
         try
         {
             var warnings = new List<string>();
-            var list = await Task.Run(() => _reader.Read(warnings));
+            var list = await Task.Run(() =>
+            {
+                var merged = new List<InstalledApp>();
+                merged.AddRange(_reader.Read(warnings));
+                merged.AddRange(new StoreAppReader().Read(warnings));
+                return merged;
+            });
             _all.Clear();
             Selected = null;
             foreach (var app in list.OrderByDescending(x => x.SizeBytes).ThenBy(x => x.Name))
@@ -324,18 +330,10 @@ public sealed class AppEntryVm : ObservableObject
     public string SizeText => App.SizeText;
 
     /// <summary>
-    /// 是否随机器预装：发布者命中整机/主板厂商。这不是安全判定，
-    /// 只用于区分“买来就有”和“自己装的”，判定不出来的一律算用户安装。
+    /// 预装 = Microsoft Store 应用。桌面程序（包括华硕、Realtek 这类随机器带的工具）
+    /// 一律算用户安装——按大人要求，厂商软件不计入预装。
     /// </summary>
-    public bool IsPreinstalled =>
-        PreinstalledHints.Any(hint => App.Publisher.Contains(hint, StringComparison.OrdinalIgnoreCase));
-
-    private static readonly string[] PreinstalledHints =
-    {
-        "ASUS", "ASUSTeK", "ROG", "Acer", "Lenovo", "Hewlett", "HP Inc", "Dell",
-        "Micro-Star", "MSI", "GIGABYTE", "vivo", "Huawei", "Xiaomi", "Samsung",
-        "Toshiba", "Razer", "Alienware", "Realtek",
-    };
+    public bool IsPreinstalled => App.Source == AppSource.Store;
 
     public string DriveKey
     {
@@ -366,6 +364,7 @@ public sealed class AppEntryVm : ObservableObject
     {
         var rows = new List<DetailRow>
         {
+            new("来源", App.SourceText),
             new("版本", App.Version.Length > 0 ? App.Version : "未记录"),
             new("发布者", App.Publisher.Length > 0 ? App.Publisher : "未记录"),
             new("占用空间", App.SizeText),

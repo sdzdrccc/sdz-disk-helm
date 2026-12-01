@@ -55,7 +55,7 @@ public sealed class InstalledAppListReader
                             continue;
                         }
 
-                        if (IsKbPatch(name))
+                        if (IsPatchEntry(name))
                         {
                             continue;
                         }
@@ -111,10 +111,12 @@ public sealed class InstalledAppListReader
         yield return (RegistryHive.CurrentUser, RegistryView.Default, false);
     }
 
-    private static bool IsKbPatch(string name) =>
-        name.Length > 4
-        && name.StartsWith("KB", StringComparison.OrdinalIgnoreCase)
-        && char.IsDigit(name[2]);
+    /// <summary>KB 补丁与 “Update for …” 这类系统更新，不算用户装的应用。</summary>
+    private static bool IsPatchEntry(string name) =>
+        (name.Length > 4
+         && name.StartsWith("KB", StringComparison.OrdinalIgnoreCase)
+         && char.IsDigit(name[2]))
+        || name.StartsWith("Update for", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>DisplayIcon 常写成 “C:\app\a.exe,0”，去掉末尾资源索引并展开环境变量。</summary>
     private static string CleanPath(string? raw)
