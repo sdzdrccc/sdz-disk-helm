@@ -206,7 +206,6 @@ public sealed class AppManagerViewModel : ObservableObject
     {
         Origins.Clear();
         Origins.Add(new FilterChipVm("全部", "", _all.Count));
-        Origins.Add(new FilterChipVm("预装", "pre", _all.Count(x => x.IsPreinstalled)));
         Origins.Add(new FilterChipVm("可精简", "trim", _all.Count(x => x.App.IsTrimCandidate)));
         Origins.Add(new FilterChipVm("用户安装", "user", _all.Count(x => !x.IsPreinstalled)));
         SelectedOrigin = Origins[0];
@@ -236,11 +235,6 @@ public sealed class AppManagerViewModel : ObservableObject
         foreach (var vm in _all)
         {
             if (drive.Length > 0 && vm.DriveKey != drive)
-            {
-                continue;
-            }
-
-            if (origin == "pre" && !vm.IsPreinstalled)
             {
                 continue;
             }
@@ -336,10 +330,10 @@ public sealed class AppEntryVm : ObservableObject
     public string SizeText => App.SizeText;
 
     /// <summary>
-    /// 预装 = Microsoft Store 应用。桌面程序（包括华硕、Realtek 这类随机器带的工具）
-    /// 一律算用户安装——按大人要求，厂商软件不计入预装。
+    /// 是否系统自带（预装）。微软发布的 Store 应用算自带；用户自己从商店装的（如 ChatGPT）不算。
+    /// 「预装」筛选已移除，这个判定只用于区分「用户安装」。
     /// </summary>
-    public bool IsPreinstalled => App.Source == AppSource.Store;
+    public bool IsPreinstalled => App.Source == AppSource.Store && App.IsAllUsers;
 
     public string DriveKey
     {
