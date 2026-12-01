@@ -67,7 +67,7 @@
                 </ItemsControl>
             </StackPanel>
 
-            <TextBox Style="{StaticResource SearchBox}" Width="180" HorizontalAlignment="Right"
+            <TextBox Style="{StaticResource SearchBox}" Width="150" HorizontalAlignment="Right"
                      Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
         </Grid>
 

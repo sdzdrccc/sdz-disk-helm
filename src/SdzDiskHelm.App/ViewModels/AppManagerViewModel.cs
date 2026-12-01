@@ -207,6 +207,7 @@ public sealed class AppManagerViewModel : ObservableObject
         Origins.Clear();
         Origins.Add(new FilterChipVm("全部", "", _all.Count));
         Origins.Add(new FilterChipVm("预装", "pre", _all.Count(x => x.IsPreinstalled)));
+        Origins.Add(new FilterChipVm("可精简", "trim", _all.Count(x => x.App.IsTrimCandidate)));
         Origins.Add(new FilterChipVm("用户安装", "user", _all.Count(x => !x.IsPreinstalled)));
         SelectedOrigin = Origins[0];
 
@@ -220,7 +221,7 @@ public sealed class AppManagerViewModel : ObservableObject
         var unknown = _all.Count(x => x.DriveKey == "?");
         if (unknown > 0)
         {
-            Drives.Add(new FilterChipVm("未记录", "?", unknown));
+            Drives.Add(new FilterChipVm("其他", "?", unknown));
         }
 
         SelectedDrive = Drives[0];
@@ -240,6 +241,11 @@ public sealed class AppManagerViewModel : ObservableObject
             }
 
             if (origin == "pre" && !vm.IsPreinstalled)
+            {
+                continue;
+            }
+
+            if (origin == "trim" && !vm.App.IsTrimCandidate)
             {
                 continue;
             }
@@ -376,6 +382,11 @@ public sealed class AppEntryVm : ObservableObject
         if (App.UninstallString.Length > 0)
         {
             rows.Add(new("卸载命令", App.UninstallString));
+        }
+
+        if (App.IsTrimCandidate)
+        {
+            rows.Add(new("精简建议", "企业版 LTSC 没有这个应用，可按需卸载；卸载在系统设置里完成。"));
         }
 
         return rows;

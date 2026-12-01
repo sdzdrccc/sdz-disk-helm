@@ -25,6 +25,12 @@ public sealed class InstalledApp
     public long SizeBytes { get; init; }
     public bool IsAllUsers { get; init; }
 
+    /// <summary>
+    /// 可精简：系统自带的 Store 应用，但企业版 LTSC 里没有。
+    /// 只做标记，卸载动作仍由用户在系统设置里完成。
+    /// </summary>
+    public bool IsTrimCandidate { get; init; }
+
     public string SizeText
     {
         get

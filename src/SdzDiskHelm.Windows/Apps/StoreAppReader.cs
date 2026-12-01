@@ -43,6 +43,17 @@ public sealed class StoreAppReader
         "Armoury", "Aura", "ROG", "NVIDIA",
     };
 
+    /// <summary>
+    /// LTSC 2024 里也有的应用：卸载它们会丢功能，不算“可精简”。
+    /// 计算器、记事本、画图是经典版；安全中心、Store、Edge、终端属于系统必需。
+    /// </summary>
+    private static readonly string[] KeepHints =
+    {
+        "Windows Calculator", "Windows Notepad", "Paint", "MSPaint",
+        "Sec Health UI", "Microsoft Store", "Microsoft Edge", "Windows Terminal",
+        "Snipping Tool", "Screen Sketch",
+    };
+
     public IReadOnlyList<InstalledApp> Read(List<string> warnings)
     {
         var apps = new List<InstalledApp>();
@@ -103,16 +114,28 @@ public sealed class StoreAppReader
                 continue;
             }
 
+            // 微软的系统应用现在也走 Store 分发更新，SignatureKind 普遍是 Store，
+            // 分不出“系统自带”。改看发布者与包名前缀：微软发的才算自带。
+            var isMicrosoft = (package.PublisherDisplayName ?? "").Contains("Microsoft", StringComparison.OrdinalIgnoreCase)
+                || package.Name.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase)
+                || package.Name.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase);
+
+            var friendly = FriendlyName(package.Name);
             apps.Add(new InstalledApp
             {
                 Id = "store:" + package.Name,
-                Name = display.Length > 0 ? display : FriendlyName(package.Name),
+                Name = display.Length > 0 ? display : friendly,
                 Source = AppSource.Store,
                 Version = package.Version ?? "",
                 Publisher = package.PublisherDisplayName ?? "",
                 InstallLocation = package.InstallLocation ?? "",
                 SizeBytes = 0,
-                IsAllUsers = package.SignatureKind == "System",
+                IsAllUsers = isMicrosoft,
+                // 只有微软自带才谈得上“多余”；用户从商店装的不标。
+                IsTrimCandidate = isMicrosoft
+                    && !KeepHints.Any(hint =>
+                        display.Contains(hint, StringComparison.OrdinalIgnoreCase)
+                        || friendly.Contains(hint, StringComparison.OrdinalIgnoreCase)),
             });
         }
 
