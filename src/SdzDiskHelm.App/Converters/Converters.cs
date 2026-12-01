@@ -31,17 +31,30 @@ public sealed class InverseBoolToVisibilityConverter : IValueConverter
         throw new NotSupportedException();
 }
 
-/// <summary>值（页码/筛选序号）与参数相等时为 true，用于导航与筛选按钮的选中态。</summary>
+/// <summary>页面枚举 / 筛选序号与参数相等时为 true，用于导航与筛选按钮的选中态。</summary>
 public sealed class EqualsToBoolConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
         string.Equals(value?.ToString(), parameter?.ToString(), StringComparison.Ordinal);
 
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
-        value is true ? parameter : Binding.DoNothing;
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is not true || parameter is null)
+        {
+            return Binding.DoNothing;
+        }
+
+        var type = Nullable.GetUnderlyingType(targetType) ?? targetType;
+        if (type.IsEnum && parameter is string text && Enum.TryParse(type, text, out var parsed))
+        {
+            return parsed;
+        }
+
+        return parameter;
+    }
 }
 
-/// <summary>值（页码）与参数相等时显示，用于页面切换。</summary>
+/// <summary>页面枚举与参数相等时显示，用于页面切换。</summary>
 public sealed class EqualsToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>

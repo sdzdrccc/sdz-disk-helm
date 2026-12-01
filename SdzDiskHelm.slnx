@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/SdzDiskHelm.App/SdzDiskHelm.App.csproj" />
     <Project Path="src/SdzDiskHelm.Core/SdzDiskHelm.Core.csproj" />
+    <Project Path="src/SdzDiskHelm.Helper/SdzDiskHelm.Helper.csproj" />
     <Project Path="src/SdzDiskHelm.Windows/SdzDiskHelm.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">

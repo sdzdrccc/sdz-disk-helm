@@ -49,7 +49,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isIncomplete;
     private PlanItem? _selectedItem;
     private string _ruleWarning = "";
-    private int _activePage;
+    private AppPage _activePage;
     private int _filterIndex;
     private string _scanSummary = "尚未扫描";
     private VolumeFilterVm? _volumeFilter;
@@ -72,7 +72,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         InitCommand = new RelayCommand(_ => InitializeDirectories(), _ => !IsScanning && _volumes.Count > 0);
         NavigateCommand = new RelayCommand(p =>
         {
-            if (p is not null && int.TryParse(p.ToString(), out var page))
+            if (p is not null
+                && Enum.TryParse<AppPage>(p.ToString(), ignoreCase: true, out var page)
+                && Enum.IsDefined(page))
             {
                 ActivePage = page;
             }
@@ -112,6 +114,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         LoadVolumes();
         LoadDefaultLocations();
         TryLoadSnapshot();
+
+        Startup = new StartupViewModel();
     }
 
     public ObservableCollection<VolumeCardVm> VolumeCards { get; } = new();
@@ -145,6 +149,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand OpenStorageSettingsCommand { get; }
     public RelayCommand OpenSelectedPathCommand { get; }
     public RelayCommand ClearVolumesCommand { get; }
+    public StartupViewModel Startup { get; }
 
     public bool IsScanning
     {
@@ -278,7 +283,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string RuleStatusText =>
         _ruleWarning.Length > 0 ? _ruleWarning : $"规则已加载：内置 1 套 · 外部 {Math.Max(0, _packs.Count - 1)} 套";
 
-    public int ActivePage
+    public AppPage ActivePage
     {
         get => _activePage;
         set
@@ -287,27 +292,37 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(PageTitle));
                 OnPropertyChanged(nameof(PageSubtitle));
+                OnPropertyChanged(nameof(HeaderBadgeText));
+
+                if (value == AppPage.Startup)
+                {
+                    Startup.EnsureLoaded();
+                }
             }
         }
     }
 
+    public string HeaderBadgeText => ActivePage == AppPage.Startup ? "变更需确认" : "只读扫描";
+
     public string PageTitle => ActivePage switch
     {
-        1 => "目录清单",
-        2 => "规范矩阵",
-        3 => "新机规划",
-        4 => "导出报告",
-        5 => "设置与关于",
+        AppPage.Findings => "目录清单",
+        AppPage.DiskSpec => "规范矩阵",
+        AppPage.NewPc => "新机规划",
+        AppPage.Export => "导出报告",
+        AppPage.Startup => "启动项",
+        AppPage.About => "设置与关于",
         _ => "概览",
     };
 
     public string PageSubtitle => ActivePage switch
     {
-        1 => "按建议类型筛选，选中一行查看七问说明。",
-        2 => "定义每块盘允许存放的内容类型；系统盘锁定为只放系统内容。",
-        3 => "新电脑先改默认保存位置，再让安装与下载落到规范里的数据盘。",
-        4 => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
-        5 => "数据位置、规则包状态与版本信息。",
+        AppPage.Findings => "按建议类型筛选，选中一行查看七问说明。",
+        AppPage.DiskSpec => "定义每块盘允许存放的内容类型；系统盘锁定为只放系统内容。",
+        AppPage.NewPc => "新电脑先改默认保存位置，再让安装与下载落到规范里的数据盘。",
+        AppPage.Export => "把当前方案导出为 Markdown 或 JSON，交给人工评审或留档。",
+        AppPage.Startup => "开机自启的来源、状态与风险；禁用或启用前会先生成变更方案。",
+        AppPage.About => "数据位置、规则包状态与版本信息。",
         _ => "本机固定磁盘的容量概况与扫描入口。",
     };
 
@@ -647,7 +662,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             SaveSnapshot(selectedVolumes);
 
-            ActivePage = 1;
+            ActivePage = AppPage.Findings;
         }
         catch (OperationCanceledException)
         {

@@ -8,6 +8,7 @@
     <RootNamespace>SdzDiskHelm.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <StartupObject>SdzDiskHelm.App.Program</StartupObject>
   </PropertyGroup>
 
   <ItemGroup>

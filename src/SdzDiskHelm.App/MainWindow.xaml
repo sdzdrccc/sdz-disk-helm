@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:vm="clr-namespace:SdzDiskHelm.App.ViewModels"
+        xmlns:views="clr-namespace:SdzDiskHelm.App.Views"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="Sdz Disk Helm · 磁盘治理"
@@ -33,38 +34,49 @@
                 <Border DockPanel.Dock="Bottom" Background="#F8FAFD" BorderBrush="{StaticResource CardBorder}"
                         BorderThickness="0,1,0,0" Padding="18,10">
                     <StackPanel>
-                        <TextBlock Text="本机运行 · 无遥测 · 只读" Style="{StaticResource StatLabel}" />
+                        <TextBlock Text="本机运行 · 无遥测 · 变更需确认" Style="{StaticResource StatLabel}" />
                         <TextBlock Text="{Binding VersionText, StringFormat=版本 {0}}" Style="{StaticResource StatLabel}"
                                    Margin="0,3,0,0" />
                     </StackPanel>
                 </Border>
 
-                <StackPanel Margin="10,0,10,10">
-                    <TextBlock Text="总览" Style="{StaticResource NavGroup}" />
+                <StackPanel DockPanel.Dock="Bottom" Margin="10,0,10,6">
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
-                                 AutomationProperties.AutomationId="NavOverview"
-                                 Command="{Binding NavigateCommand}" CommandParameter="0"
-                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=0}">
+                                 AutomationProperties.AutomationId="NavAbout"
+                                 Command="{Binding NavigateCommand}" CommandParameter="About"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=About}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE80F;" Style="{StaticResource NavGlyph}" />
-                            <TextBlock Text="概览" VerticalAlignment="Center" />
+                            <TextBlock Text="&#xE713;" Style="{StaticResource NavGlyph}" />
+                            <TextBlock Text="设置与关于" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+                </StackPanel>
+
+                <StackPanel Margin="10,0,10,10">
+                    <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
+                                 AutomationProperties.AutomationId="NavOverview"
+                                 Command="{Binding NavigateCommand}" CommandParameter="Overview"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=Overview}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE80F;" Style="{StaticResource NavGlyph}" />
+                            <TextBlock Text="总览" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <TextBlock Text="磁盘" Style="{StaticResource NavGroup}" />
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
                                  AutomationProperties.AutomationId="NavFindings"
-                                 Command="{Binding NavigateCommand}" CommandParameter="1"
-                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=1}">
+                                 Command="{Binding NavigateCommand}" CommandParameter="Findings"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=Findings}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE8FD;" Style="{StaticResource NavGlyph}" />
                             <TextBlock Text="目录清单" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
-
-                    <TextBlock Text="存储与规范" Style="{StaticResource NavGroup}" />
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
                                  AutomationProperties.AutomationId="NavSpec"
-                                 Command="{Binding NavigateCommand}" CommandParameter="2"
-                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=2}">
+                                 Command="{Binding NavigateCommand}" CommandParameter="DiskSpec"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=DiskSpec}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE80A;" Style="{StaticResource NavGlyph}" />
                             <TextBlock Text="规范矩阵" VerticalAlignment="Center" />
@@ -72,8 +84,8 @@
                     </RadioButton>
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
                                  AutomationProperties.AutomationId="NavNewPc"
-                                 Command="{Binding NavigateCommand}" CommandParameter="3"
-                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=3}">
+                                 Command="{Binding NavigateCommand}" CommandParameter="NewPc"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=NewPc}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE8A5;" Style="{StaticResource NavGlyph}" />
                             <TextBlock Text="新机规划" VerticalAlignment="Center" />
@@ -81,24 +93,25 @@
                     </RadioButton>
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
                                  AutomationProperties.AutomationId="NavExport"
-                                 Command="{Binding NavigateCommand}" CommandParameter="4"
-                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=4}">
+                                 Command="{Binding NavigateCommand}" CommandParameter="Export"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=Export}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE896;" Style="{StaticResource NavGlyph}" />
                             <TextBlock Text="导出报告" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
 
-                    <TextBlock Text="其他" Style="{StaticResource NavGroup}" />
+                    <TextBlock Text="系统" Style="{StaticResource NavGroup}" />
                     <RadioButton Style="{StaticResource NavItem}" GroupName="Nav"
-                                 AutomationProperties.AutomationId="NavAbout"
-                                 Command="{Binding NavigateCommand}" CommandParameter="5"
-                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=5}">
+                                 AutomationProperties.AutomationId="NavStartup"
+                                 Command="{Binding NavigateCommand}" CommandParameter="Startup"
+                                 IsChecked="{Binding ActivePage, Converter={StaticResource PageIs}, ConverterParameter=Startup}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE713;" Style="{StaticResource NavGlyph}" />
-                            <TextBlock Text="设置与关于" VerticalAlignment="Center" />
+                            <TextBlock Text="&#xE7E8;" Style="{StaticResource NavGlyph}" />
+                            <TextBlock Text="启动项" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -118,7 +131,7 @@
                         <TextBlock Text="{Binding PageTitle}" Style="{StaticResource H1}" VerticalAlignment="Center" />
                         <Border Style="{StaticResource Chip}" Margin="12,0,0,0" VerticalAlignment="Center"
                                 Background="{StaticResource AccentSoft}">
-                            <TextBlock Text="只读扫描" FontSize="11" Foreground="{StaticResource Accent}" />
+                            <TextBlock Text="{Binding HeaderBadgeText}" FontSize="11" Foreground="{StaticResource Accent}" />
                         </Border>
                     </StackPanel>
                     <TextBlock Text="{Binding PageSubtitle}" Style="{StaticResource SubText}" Margin="0,5,0,0" />
@@ -129,7 +142,7 @@
             <Grid Grid.Row="1">
 
                 <!-- 概览 -->
-                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=0}">
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=Overview}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -335,14 +348,14 @@
                                 </StackPanel>
                                 <Button Grid.Row="2" Content="查看目录清单" Style="{StaticResource GhostButton}"
                                         HorizontalAlignment="Left" Margin="0,8,0,0"
-                                        Command="{Binding NavigateCommand}" CommandParameter="1" />
+                                        Command="{Binding NavigateCommand}" CommandParameter="Findings" />
                             </Grid>
                         </Grid>
                     </Border>
                 </Grid>
 
                 <!-- 目录清单 -->
-                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=1}">
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=Findings}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -573,7 +586,7 @@
                                            Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Center" />
                                 <Button Content="去扫描" Style="{StaticResource GhostButton}" Margin="0,12,0,0"
                                         HorizontalAlignment="Center" Command="{Binding NavigateCommand}"
-                                        CommandParameter="0" />
+                                        CommandParameter="Overview" />
                             </StackPanel>
 
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
@@ -689,7 +702,7 @@
                 </Grid>
 
                 <!-- 规范矩阵 -->
-                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=2}">
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=DiskSpec}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="12" />
@@ -802,7 +815,7 @@
                 </Grid>
 
                 <!-- 新机规划 -->
-                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=3}">
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=NewPc}">
                     <ScrollViewer AutomationProperties.AutomationId="NewPcScroll"
                                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
@@ -814,7 +827,7 @@
                                                Style="{StaticResource SubText}" Margin="0,4,0,12" TextWrapping="Wrap" />
                                     <StackPanel Orientation="Horizontal">
                                         <Button Content="去规范矩阵" Style="{StaticResource PrimaryButton}"
-                                                Command="{Binding NavigateCommand}" CommandParameter="2" />
+                                                Command="{Binding NavigateCommand}" CommandParameter="DiskSpec" />
                                         <Button Content="创建规范空目录…" Style="{StaticResource GhostButton}"
                                                 Margin="8,0,0,0" Command="{Binding InitCommand}" />
                                     </StackPanel>
@@ -1010,7 +1023,7 @@
                 </Grid>
 
                 <!-- 导出报告 -->
-                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=4}">
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=Export}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -1060,7 +1073,7 @@
                 </Grid>
 
                 <!-- 设置与关于 -->
-                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=5}">
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=About}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -1110,6 +1123,11 @@
                                        Style="{StaticResource SubText}" Margin="0,4,0,0" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
+                </Grid>
+
+                <!-- 启动项 -->
+                <Grid Visibility="{Binding ActivePage, Converter={StaticResource PageVis}, ConverterParameter=Startup}">
+                    <views:StartupView DataContext="{Binding Startup}" />
                 </Grid>
             </Grid>
 

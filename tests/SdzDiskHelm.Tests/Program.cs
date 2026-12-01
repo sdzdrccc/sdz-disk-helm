@@ -1,14 +1,17 @@
 ﻿using System.Text;
 using System.Text.Json;
+using SdzDiskHelm.Core.Changes;
 using SdzDiskHelm.Core.Export;
 using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Core.Planning;
 using SdzDiskHelm.Core.Rules;
+using SdzDiskHelm.Windows.Changes;
 using SdzDiskHelm.Windows.Identification;
 using SdzDiskHelm.Windows.Defaults;
 using SdzDiskHelm.Windows.Init;
 using SdzDiskHelm.Windows.Installers;
 using SdzDiskHelm.Windows.Scanning;
+using SdzDiskHelm.Windows.Startup;
 using SdzDiskHelm.Windows.Storage;
 using SdzDiskHelm.Windows.Volumes;
 
@@ -39,6 +42,24 @@ var tests = new List<(string Name, Action Body)>
     ("Inno 头指纹：CRC 校验通过才算", InnoHeaderDetection),
     ("NSIS 页面表：标准目录页/自定义页/无目录页", NsisPageTable),
     ("NSIS 自定义界面：路径控件识别", NsisXmlPathPicker),
+    ("变更白名单：放行启动项、拒绝未知键与系统任务", ChangePolicyWhitelist),
+    ("启动项：StartupApproved 编解码", StartupApprovalCodecTests),
+    ("启动项：命令行提取可执行文件", StartupCommandParserTests),
+    ("启动项：风险规则三档与可疑判据", StartupRiskRuleTests),
+    ("启动项：变更集构建只收可变更项", StartupChangeSetBuilderTests),
+    ("变更存储：创建、保存、载入与保留策略", ChangeSetStoreTests),
+    ("注册表应用器：写入与撤销逐字节还原", RegistryApplierRoundTrip),
+    ("注册表应用器：撤销精确还原原有字节", RegistryApplierRestoresExactBytes),
+    ("变更存储：清理不跟随清单里的 Id", PruneDoesNotFollowManifestId),
+    ("文件信任：未签名文件与系统签名文件", FileTrustReaderTests),
+    ("启动项扫描：临时 Run 项可读出且状态正确", StartupScannerReadsTemporaryRunEntry),
+    ("启动项扫描：计划任务与服务只读列表", TaskAndServiceScanTests),
+    ("助手协议：作业与结果往返", HelperProtocolTests),
+    ("执行编排：用户范围应用与撤销", CoordinatorUserScopeTests),
+    ("执行编排：UAC 取消零改动", CoordinatorUacCancelLeavesNoChanges),
+    ("执行中断：结果文件可合并", CoordinatorRecoveryTests),
+    ("执行中断：撤销结果按撤销合并", CoordinatorRecoveryUndoTests),
+    ("变更导出：Markdown 含依据与撤销", ChangeSetExportTests),
 };
 
 var failed = 0;
@@ -1247,6 +1268,970 @@ static bool TryCreateJunction(string link, string target)
     {
         return false;
     }
+}
+
+static void ChangePolicyWhitelist()
+{
+    var allowed = new ChangeTarget
+    {
+        Kind = ChangeKind.StartupApproval,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.CurrentUser,
+            View = RegistryViewKind.Default,
+            KeyPath = ChangePolicy.StartupApprovedRun,
+            ValueName = "SampleApp",
+        },
+    };
+    Check.True(ChangePolicy.IsAllowed(allowed, out var reason), reason);
+
+    var badKey = new ChangeTarget
+    {
+        Kind = ChangeKind.StartupApproval,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.CurrentUser,
+            View = RegistryViewKind.Default,
+            KeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run",
+            ValueName = "SampleApp",
+        },
+    };
+    Check.False(ChangePolicy.IsAllowed(badKey, out _));
+
+    var badKind = new ChangeTarget { Kind = ChangeKind.AppxRemove };
+    Check.False(ChangePolicy.IsAllowed(badKind, out _));
+
+    var systemTask = new ChangeTarget
+    {
+        Kind = ChangeKind.ScheduledTaskState,
+        ScheduledTask = new ScheduledTaskTarget { TaskPath = @"\Microsoft\Windows\Defrag\ScheduledDefrag" },
+    };
+    Check.False(ChangePolicy.IsAllowed(systemTask, out _));
+
+    var userTask = new ChangeTarget
+    {
+        Kind = ChangeKind.ScheduledTaskState,
+        ScheduledTask = new ScheduledTaskTarget { TaskPath = @"\SdzTest\Updater" },
+    };
+    Check.True(ChangePolicy.IsAllowed(userTask, out reason), reason);
+
+    var pathLikeValueName = new ChangeTarget
+    {
+        Kind = ChangeKind.StartupApproval,
+        Registry = new RegistryValueTarget
+        {
+            Hive = HiveKind.CurrentUser,
+            View = RegistryViewKind.Default,
+            KeyPath = ChangePolicy.StartupApprovedRun,
+            ValueName = @"C:\Program Files\X\a.exe",
+        },
+    };
+    Check.True(ChangePolicy.IsAllowed(pathLikeValueName, out reason), reason);
+
+    var unknownKind = new ChangeTarget { Kind = ChangeKind.Unknown };
+    Check.False(ChangePolicy.IsAllowed(unknownKind, out _));
+
+    var doubledTask = new ChangeTarget
+    {
+        Kind = ChangeKind.ScheduledTaskState,
+        ScheduledTask = new ScheduledTaskTarget { TaskPath = @"\\Foo\\Bar" },
+    };
+    Check.False(ChangePolicy.IsAllowed(doubledTask, out _));
+
+    var scopeHiveMismatch = new ChangeItem
+    {
+        Title = "自启开关",
+        Kind = ChangeKind.StartupApproval,
+        Scope = ChangeScope.CurrentUser,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.LocalMachine,
+                View = RegistryViewKind.Registry64,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = "SampleApp",
+            },
+        },
+        After = new ChangeValue { Exists = true },
+    };
+    Check.False(ChangePolicy.IsAllowed(scopeHiveMismatch, out _));
+
+    var scopeViewMismatch = new ChangeItem
+    {
+        Title = "自启开关",
+        Kind = ChangeKind.StartupApproval,
+        Scope = ChangeScope.AllUsers,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.LocalMachine,
+                View = RegistryViewKind.Default,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = "SampleApp",
+            },
+        },
+        After = new ChangeValue { Exists = true },
+    };
+    Check.False(ChangePolicy.IsAllowed(scopeViewMismatch, out _));
+
+    var kindMismatch = new ChangeItem
+    {
+        Title = "类型不一致",
+        Kind = ChangeKind.ScheduledTaskState,
+        Scope = ChangeScope.CurrentUser,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.CurrentUser,
+                View = RegistryViewKind.Default,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = "SampleApp",
+            },
+        },
+        After = new ChangeValue { Exists = true },
+    };
+    Check.False(ChangePolicy.IsAllowed(kindMismatch, out _));
+
+    var allUsersItem = new ChangeItem
+    {
+        Title = "自启开关",
+        Kind = ChangeKind.StartupApproval,
+        Scope = ChangeScope.AllUsers,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.LocalMachine,
+                View = RegistryViewKind.Registry64,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = "SampleApp",
+            },
+        },
+        After = new ChangeValue { Exists = true },
+    };
+    Check.True(ChangePolicy.IsAllowed(allUsersItem, out reason), reason);
+    Check.True(allUsersItem.RequiresAdmin, "全用户注册表变更需提权");
+
+    // 批准表键缺失时只允许在这三个白名单键上创建。
+    Check.True(ChangePolicy.IsApprovedKeyPath(ChangePolicy.StartupApprovedRun), "Run 批准表应允许建键");
+    Check.True(ChangePolicy.IsApprovedKeyPath(ChangePolicy.StartupApprovedRun32), "Run32 批准表应允许建键");
+    Check.True(ChangePolicy.IsApprovedKeyPath(ChangePolicy.StartupApprovedFolder), "StartupFolder 批准表应允许建键");
+    Check.False(
+        ChangePolicy.IsApprovedKeyPath(@"Software\Microsoft\Windows\CurrentVersion\Run"),
+        "Run 启动项键不应允许建键");
+    Check.False(ChangePolicy.IsApprovedKeyPath(""), "空键路径不应允许建键");
+
+    var currentUserTaskItem = new ChangeItem
+    {
+        Title = "禁用计划任务",
+        Kind = ChangeKind.ScheduledTaskState,
+        Scope = ChangeScope.CurrentUser,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.ScheduledTaskState,
+            ScheduledTask = new ScheduledTaskTarget { TaskPath = @"\SdzTest\Updater" },
+        },
+        After = new ChangeValue { Exists = false, Integer = 1 },
+    };
+    Check.True(ChangePolicy.IsAllowed(currentUserTaskItem, out reason), reason);
+    Check.True(currentUserTaskItem.RequiresAdmin, "计划任务变更需提权");
+
+    Check.False(ChangePolicy.IsAllowed((ChangeItem)null!, out _));
+}
+
+static void StartupApprovalCodecTests()
+{
+    var disabled = StartupApprovalCodec.Create(false);
+    Check.Equal(12, disabled.Length);
+    Check.Equal((byte)0x03, disabled[0]);
+    Check.True(StartupApprovalCodec.TryDecode(disabled, out var enabled));
+    Check.False(enabled);
+
+    var enabledBytes = StartupApprovalCodec.Create(true);
+    Check.Equal((byte)0x02, enabledBytes[0]);
+    Check.True(StartupApprovalCodec.TryDecode(enabledBytes, out enabled));
+    Check.True(enabled);
+
+    Check.True(StartupApprovalCodec.TryDecode(new byte[] { 0x06, 0, 0 }, out enabled));
+    Check.True(enabled);
+    Check.False(StartupApprovalCodec.TryDecode(new byte[] { 0x09 }, out _));
+    Check.False(StartupApprovalCodec.TryDecode(null, out _));
+}
+
+static void StartupCommandParserTests()
+{
+    Check.Equal(@"C:\Program Files\App\app.exe",
+        StartupCommandParser.ExtractExecutable(@"""C:\Program Files\App\app.exe"" --min"));
+    Check.Equal(@"C:\Program Files\App\app.exe",
+        StartupCommandParser.ExtractExecutable(@"C:\Program Files\App\app.exe --min"));
+    Check.Equal(@"C:\Windows\System32\rundll32.exe",
+        StartupCommandParser.ExtractExecutable(@"C:\Windows\System32\rundll32.exe shell32.dll,Control_RunDLL"));
+    Check.True(StartupCommandParser.ExtractExecutable("") is null);
+}
+
+static void StartupRiskRuleTests()
+{
+    var low = StartupRiskRules.Evaluate(new StartupRiskInput
+    {
+        Scope = ChangeScope.CurrentUser,
+        Source = StartupSource.RegistryRun,
+        Signature = SignatureState.SignedTrusted,
+        ExecutablePath = @"C:\Program Files\App\app.exe",
+        ExecutableExists = true,
+        Command = "\"C:\\Program Files\\App\\app.exe\" --min",
+        Name = "App",
+    });
+    Check.Equal(SdkRiskLow(), low);
+
+    var medium = StartupRiskRules.Evaluate(new StartupRiskInput
+    {
+        Scope = ChangeScope.AllUsers,
+        Source = StartupSource.RegistryRun,
+        Signature = SignatureState.SignedTrusted,
+        ExecutablePath = @"C:\Program Files\App\app.exe",
+        ExecutableExists = true,
+        Command = "\"C:\\Program Files\\App\\app.exe\"",
+        Name = "App",
+    });
+    Check.Equal(SdkRiskMedium(), medium);
+
+    var high = StartupRiskRules.Evaluate(new StartupRiskInput
+    {
+        Scope = ChangeScope.CurrentUser,
+        Source = StartupSource.RegistryRun,
+        Signature = SignatureState.Unsigned,
+        ExecutablePath = @"C:\Users\me\AppData\Local\Temp\svc.exe",
+        ExecutableExists = true,
+        Command = "\"C:\\Users\\me\\AppData\\Local\\Temp\\svc.exe\"",
+        Name = "Windows Security Update",
+    });
+    Check.Equal(SdkRiskHigh(), high);
+
+    var interpreter = StartupRiskRules.Evaluate(new StartupRiskInput
+    {
+        Scope = ChangeScope.CurrentUser,
+        Source = StartupSource.RegistryRun,
+        Signature = SignatureState.SignedTrusted,
+        ExecutablePath = @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        ExecutableExists = true,
+        Command = @"powershell -File C:\Users\me\start.ps1",
+        Name = "PowerShell",
+    });
+    Check.Equal(SdkRiskHigh(), interpreter);
+}
+
+static RiskLevel SdkRiskLow() => RiskLevel.Low;
+static RiskLevel SdkRiskMedium() => RiskLevel.Medium;
+static RiskLevel SdkRiskHigh() => RiskLevel.High;
+
+static void StartupChangeSetBuilderTests()
+{
+    var entries = new List<StartupEntry>
+    {
+        EntryFor("A", enabled: true, canToggle: true),
+        EntryFor("B", enabled: false, canToggle: true),
+        EntryFor("C", enabled: true, canToggle: false),
+    };
+
+    var set = StartupChangeSetBuilder.Build(entries, enable: false);
+    Check.Equal(2, set.Items.Count);
+    Check.True(set.Items.All(i => i.State == ChangeItemState.Pending));
+    Check.True(set.Items.All(i => i.After.Exists));
+    Check.True(set.Items.All(i => i.After.Binary is { Length: 12 }));
+    Check.True(set.Items.All(i => !i.RequiresAdmin), "当前用户启动项审批变更无需提权");
+
+    // 当前用户计划任务：Scope 虽是 CurrentUser，但执行端要 UAC，前提条件文案必须与 RequiresAdmin 同口径。
+    var taskSet = StartupChangeSetBuilder.Build(new[] { EntryForTask("Updater") }, enable: false);
+    var taskItem = taskSet.Items.Single();
+    Check.True(taskItem.RequiresAdmin, "当前用户计划任务变更需提权");
+    Check.True(taskItem.Preconditions.Any(p => p.Contains("UAC")), "计划任务前提条件应提示 UAC");
+    Check.False(taskItem.Preconditions.Any(p => p.Contains("无需管理员权限")), "计划任务前提条件不得声称无需管理员权限");
+
+    static StartupEntry EntryFor(string name, bool enabled, bool canToggle) => new()
+    {
+        Id = name,
+        Name = name,
+        Command = @"C:\Windows\System32\cmd.exe",
+        Source = StartupSource.RegistryRun,
+        Scope = ChangeScope.CurrentUser,
+        IsEnabled = enabled,
+        CanToggle = canToggle,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.CurrentUser,
+                View = RegistryViewKind.Default,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = name,
+            },
+        },
+    };
+
+    static StartupEntry EntryForTask(string name) => new()
+    {
+        Id = name,
+        Name = name,
+        Command = @"C:\Windows\System32\schtasks.exe /Change /TN \SdzTest\Updater",
+        Source = StartupSource.ScheduledTask,
+        Scope = ChangeScope.CurrentUser,
+        IsEnabled = true,
+        CanToggle = true,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.ScheduledTaskState,
+            ScheduledTask = new ScheduledTaskTarget { TaskPath = @"\SdzTest\Updater" },
+        },
+    };
+}
+
+static void ChangeSetStoreTests()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-changes-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new ChangeSetStore(root);
+        var first = store.Create(new ChangeSet
+        {
+            Feature = "test",
+            CreatedAt = DateTimeOffset.Now.AddMinutes(-3),
+        });
+        Check.True(Directory.Exists(store.BackupDirectory(first.Id)));
+        Check.True(File.Exists(Path.Combine(root, first.Id, "changeset.json")));
+
+        first.Status = ChangeSetStatus.Succeeded;
+        store.Save(first);
+        Check.Equal(ChangeSetStatus.Succeeded, store.Load(first.Id)!.Status);
+
+        var second = store.Create(new ChangeSet
+        {
+            Feature = "test",
+            CreatedAt = DateTimeOffset.Now.AddMinutes(-2),
+        });
+        var third = store.Create(new ChangeSet
+        {
+            Feature = "test",
+            CreatedAt = DateTimeOffset.Now.AddMinutes(-1),
+        });
+        second.Pinned = true;
+        store.Save(second);
+        store.Prune(keep: 1);
+        Check.True(store.Load(second.Id) is not null, "锁定项不应被清理");
+        Check.True(store.Load(first.Id) is null, "最旧项应被清理");
+        Check.True(store.Load(third.Id) is not null, "最新项应保留");
+    }
+    finally
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
+}
+
+static void RegistryApplierRoundTrip()
+{
+    var valueName = "SdzDiskHelmTest-" + Guid.NewGuid().ToString("N");
+    var backup = Path.Combine(Path.GetTempPath(), "sdz-apply-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(backup);
+    var item = new ChangeItem
+    {
+        Title = "test",
+        Kind = ChangeKind.StartupApproval,
+        Scope = ChangeScope.CurrentUser,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.CurrentUser,
+                View = RegistryViewKind.Default,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = valueName,
+            },
+        },
+        Before = new ChangeValue { Exists = false },
+        After = new ChangeValue { Exists = true, Binary = StartupApprovalCodec.Create(false) },
+    };
+
+    try
+    {
+        var applier = new ChangeItemApplier();
+        applier.Apply(item, backup);
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun))
+        {
+            var raw = key?.GetValue(valueName) as byte[];
+            Check.True(raw is not null);
+            Check.True(StartupApprovalCodec.TryDecode(raw, out var enabled));
+            Check.False(enabled);
+        }
+
+        applier.Undo(item, backup);
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun))
+        {
+            Check.True(key?.GetValue(valueName) is null, "撤销后应删除测试值");
+        }
+    }
+    finally
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun, writable: true);
+        key?.DeleteValue(valueName, throwOnMissingValue: false);
+        if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true);
+    }
+}
+
+static void RegistryApplierRestoresExactBytes()
+{
+    var valueName = "SdzDiskHelmTest-" + Guid.NewGuid().ToString("N");
+    var backup = Path.Combine(Path.GetTempPath(), "sdz-apply-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(backup);
+    var original = new byte[] { 0x03, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+    var item = new ChangeItem
+    {
+        Title = "exact-bytes",
+        Kind = ChangeKind.StartupApproval,
+        Scope = ChangeScope.CurrentUser,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.CurrentUser,
+                View = RegistryViewKind.Default,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = valueName,
+            },
+        },
+        Before = new ChangeValue { Exists = true, Binary = original },
+        After = new ChangeValue { Exists = true, Binary = StartupApprovalCodec.Create(true) },
+    };
+
+    try
+    {
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun, writable: true))
+        {
+            Check.True(key is not null, "缺少启动项审批注册表键");
+            key!.SetValue(valueName, original, Microsoft.Win32.RegistryValueKind.Binary);
+        }
+
+        var applier = new ChangeItemApplier();
+        applier.Apply(item, backup);
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun))
+        {
+            var raw = key?.GetValue(valueName) as byte[];
+            Check.True(raw is not null, "应用后应写入值");
+            Check.True(raw!.AsSpan().SequenceEqual(item.After.Binary!), "应用后应为 After 的字节");
+        }
+
+        var backups = Directory.GetFiles(backup, "*.before.json");
+        Check.Equal(1, backups.Length);
+        var saved = ChangeJson.Deserialize<ChangeValue>(File.ReadAllText(backups[0], Encoding.UTF8));
+        Check.True(saved is not null, "备份文件应可反序列化");
+        Check.True(saved!.Binary is not null && saved.Binary.AsSpan().SequenceEqual(original),
+            "备份应记录原始 12 字节");
+
+        applier.Undo(item, backup);
+        using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun))
+        {
+            var raw = key?.GetValue(valueName) as byte[];
+            Check.True(raw is not null, "撤销后应还原值");
+            Check.True(raw!.AsSpan().SequenceEqual(original), "撤销后应逐字节还原原始字节");
+        }
+    }
+    finally
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun, writable: true);
+        key?.DeleteValue(valueName, throwOnMissingValue: false);
+        if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true);
+    }
+}
+
+static void PruneDoesNotFollowManifestId()
+{
+    var parent = Path.Combine(Path.GetTempPath(), "sdz-prune-" + Guid.NewGuid().ToString("N"));
+    var root = Path.Combine(parent, "root");
+    var victim = Path.Combine(parent, "victim");
+    var victimFile = Path.Combine(victim, "important.txt");
+    Directory.CreateDirectory(root);
+    Directory.CreateDirectory(victim);
+    File.WriteAllText(victimFile, "keep me");
+
+    try
+    {
+        // 伪造清单：目录名是 A，但 JSON 里的 Id 指向上级目录的兄弟 victim。
+        var forged = Path.Combine(root, "A");
+        Directory.CreateDirectory(forged);
+        File.WriteAllText(
+            Path.Combine(forged, "changeset.json"),
+            ChangeJson.Serialize(new ChangeSet
+            {
+                Id = @"..\victim",
+                CreatedAt = DateTimeOffset.Now.AddDays(-30),
+            }),
+            new UTF8Encoding(false));
+
+        var store = new ChangeSetStore(root);
+        var older = store.Create(new ChangeSet { Feature = "test", CreatedAt = DateTimeOffset.Now.AddMinutes(-2) });
+        var newest = store.Create(new ChangeSet { Feature = "test", CreatedAt = DateTimeOffset.Now.AddMinutes(-1) });
+
+        store.Prune(keep: 1);
+
+        Check.True(Directory.Exists(victim), "清理不得跟随清单 Id 删到兄弟目录");
+        Check.True(File.Exists(victimFile), "清理不得跟随清单 Id 删到兄弟目录里的文件");
+        Check.False(Directory.Exists(forged), "最旧集合目录应按枚举路径清理");
+        Check.True(store.Load(newest.Id) is not null, "最新集合应保留");
+        Check.True(store.Load(older.Id) is null, "较早的非锁定集合应被清理");
+    }
+    finally
+    {
+        if (Directory.Exists(parent)) Directory.Delete(parent, recursive: true);
+    }
+}
+
+static void FileTrustReaderTests()
+{
+    var temp = Path.Combine(Path.GetTempPath(), "sdz-trust-" + Guid.NewGuid().ToString("N") + ".txt");
+    File.WriteAllText(temp, "not signed");
+    var locked = Path.Combine(Path.GetTempPath(), "sdz-trust-lock-" + Guid.NewGuid().ToString("N") + ".bin");
+    File.WriteAllText(locked, "locked");
+    var missing = Path.Combine(Path.GetTempPath(), "sdz-trust-missing-" + Guid.NewGuid().ToString("N") + ".exe");
+    try
+    {
+        var reader = new FileTrustReader();
+        Check.Equal(SignatureState.Unsigned, reader.Read(temp));
+        var systemFile = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+        Check.True(reader.Read(systemFile) is SignatureState.SignedUntrusted or SignatureState.SignedTrusted);
+        Check.True(reader.ReadPublisher(systemFile).Contains("Microsoft", StringComparison.OrdinalIgnoreCase));
+
+        // 非法入参、不存在路径、目录路径 ⇒ Unknown，不能误报 Unsigned
+        Check.Equal(SignatureState.Unknown, reader.Read(null));
+        Check.Equal(SignatureState.Unknown, reader.Read(""));
+        Check.Equal(SignatureState.Unknown, reader.Read("   "));
+        Check.Equal(SignatureState.Unknown, reader.Read(missing));
+        Check.Equal(SignatureState.Unknown, reader.Read(Path.GetTempPath()));
+
+        // 独占锁（IO 失败）⇒ Unknown，不能误报 Unsigned
+        using (var hold = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Check.Equal(SignatureState.Unknown, reader.Read(locked));
+        }
+
+        Check.Equal("", reader.ReadPublisher(null));
+        Check.Equal("", reader.ReadPublisher(missing));
+    }
+    finally
+    {
+        File.Delete(temp);
+        File.Delete(locked);
+    }
+}
+
+static void StartupScannerReadsTemporaryRunEntry()
+{
+    var valueName = "SdzDiskHelmScanTest-" + Guid.NewGuid().ToString("N");
+    var command = @"""C:\Windows\System32\cmd.exe"" /c exit";
+    var runKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    try
+    {
+        using (var run = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(runKey))
+        {
+            run!.SetValue(valueName, command, Microsoft.Win32.RegistryValueKind.String);
+        }
+
+        using (var approved = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ChangePolicy.StartupApprovedRun))
+        {
+            approved!.SetValue(valueName, StartupApprovalCodec.Create(false), Microsoft.Win32.RegistryValueKind.Binary);
+        }
+
+        var scanner = new StartupScanner(new FileTrustReader());
+        var result = scanner.Scan();
+        var hit = result.Entries.FirstOrDefault(x => x.Name == valueName);
+        Check.True(hit is not null, "应扫描到临时启动项");
+        Check.False(hit!.IsEnabled);
+        Check.True(hit.CanToggle);
+        Check.Equal(@"C:\Windows\System32\cmd.exe", hit.ExecutablePath);
+    }
+    finally
+    {
+        using var run = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runKey, writable: true);
+        run?.DeleteValue(valueName, throwOnMissingValue: false);
+        using var approved = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun, writable: true);
+        approved?.DeleteValue(valueName, throwOnMissingValue: false);
+    }
+}
+
+static void TaskAndServiceScanTests()
+{
+    var warnings = new List<string>();
+    var tasks = new TaskStartupReader(new FileTrustReader()).Read(warnings);
+    Check.False(warnings.Any(x => x.Contains("读取计划任务失败")), "计划任务读取不应整体失败");
+    if (tasks.Count == 0)
+    {
+        // 干净机器上可能没有第三方登录/开机任务，此时逐项断言无条件可跑，只告警不判失败。
+        Console.WriteLine("  [WARN] 本机没有第三方登录/开机任务，跳过逐项断言");
+    }
+    else
+    {
+        foreach (var task in tasks)
+        {
+            Check.True(task.Target?.ScheduledTask is not null);
+            Check.True(task.CanToggle);
+            Check.False(string.IsNullOrWhiteSpace(task.Name));
+            Check.False(string.IsNullOrWhiteSpace(task.Command), "计划任务条目不应是空动作");
+        }
+    }
+
+    var services = new ServiceStartupReader().Read();
+    Check.True(services.Count > 0, "Windows 至少应有一个自动启动服务");
+    Check.True(services.All(x => !x.CanToggle));
+    Check.True(services.All(x => x.Source == StartupSource.Service));
+}
+
+static void HelperProtocolTests()
+{
+    var job = new HelperJob
+    {
+        ChangeSetId = "set-1",
+        BackupDirectory = @"C:\Temp\changes\set-1\backup",
+        Items = new List<ChangeItem>
+        {
+            new()
+            {
+                Title = "A",
+                Kind = ChangeKind.StartupApproval,
+                Scope = ChangeScope.AllUsers,
+                Target = new ChangeTarget
+                {
+                    Kind = ChangeKind.StartupApproval,
+                    Registry = new RegistryValueTarget
+                    {
+                        Hive = HiveKind.LocalMachine,
+                        View = RegistryViewKind.Registry64,
+                        KeyPath = ChangePolicy.StartupApprovedRun,
+                        ValueName = "A",
+                    },
+                },
+                After = new ChangeValue { Exists = true, Binary = new byte[] { 2, 0, 0 } },
+            },
+        },
+    };
+
+    var json = ChangeJson.Serialize(job);
+    var back = ChangeJson.Deserialize<HelperJob>(json)!;
+    Check.Equal("set-1", back.ChangeSetId);
+    Check.Equal(1, back.Items.Count);
+    Check.Equal(3, back.Items[0].After.Binary!.Length);
+
+    var result = new HelperResult
+    {
+        Success = false,
+        Message = "拒绝",
+        Items = new List<HelperItemResult>
+        {
+            new() { Id = "1", State = ChangeItemState.Failed, Error = "白名单" },
+        },
+    };
+    var resultBack = ChangeJson.Deserialize<HelperResult>(ChangeJson.Serialize(result))!;
+    Check.Equal(ChangeItemState.Failed, resultBack.Items[0].State);
+}
+
+static void CoordinatorUserScopeTests()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-coord-" + Guid.NewGuid().ToString("N"));
+    var valueName = "SdzDiskHelmCoord-" + Guid.NewGuid().ToString("N");
+    try
+    {
+        var store = new ChangeSetStore(root);
+        var coordinator = new ChangeSetCoordinator(store);
+        var set = new ChangeSet { Feature = "test" };
+        set.Items.Add(new ChangeItem
+        {
+            Title = "test",
+            Kind = ChangeKind.StartupApproval,
+            Scope = ChangeScope.CurrentUser,
+            Target = new ChangeTarget
+            {
+                Kind = ChangeKind.StartupApproval,
+                Registry = new RegistryValueTarget
+                {
+                    Hive = HiveKind.CurrentUser,
+                    View = RegistryViewKind.Default,
+                    KeyPath = ChangePolicy.StartupApprovedRun,
+                    ValueName = valueName,
+                },
+            },
+            Before = new ChangeValue { Exists = false },
+            After = new ChangeValue { Exists = true, Binary = StartupApprovalCodec.Create(false) },
+        });
+
+        var done = coordinator.Execute(set, helperPath: "");
+        Check.Equal(ChangeSetStatus.Succeeded, done.Status);
+        Check.Equal(ChangeItemState.Succeeded, done.Items[0].State);
+        Check.True(done.Items[0].Applied, "应用成功后应标记为已生效");
+
+        var undone = coordinator.Undo(store.Load(set.Id)!, helperPath: "");
+        Check.Equal(ChangeSetStatus.Undone, undone.Status);
+        Check.False(undone.Items[0].Applied, "撤销成功后应清除已生效标记");
+    }
+    finally
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun, writable: true);
+        key?.DeleteValue(valueName, throwOnMissingValue: false);
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
+}
+
+static void CoordinatorUacCancelLeavesNoChanges()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-uac-" + Guid.NewGuid().ToString("N"));
+    var adminValue = "SdzDiskHelmAdmin-" + Guid.NewGuid().ToString("N");
+    var userValue = "SdzDiskHelmUser-" + Guid.NewGuid().ToString("N");
+    try
+    {
+        var store = new ChangeSetStore(root);
+        var coordinator = new ChangeSetCoordinator(store);
+        var set = new ChangeSet { Feature = "test" };
+        set.Items.Add(new ChangeItem
+        {
+            Title = "admin",
+            Kind = ChangeKind.StartupApproval,
+            Scope = ChangeScope.AllUsers,
+            Target = new ChangeTarget
+            {
+                Kind = ChangeKind.StartupApproval,
+                Registry = new RegistryValueTarget
+                {
+                    Hive = HiveKind.LocalMachine,
+                    View = RegistryViewKind.Registry64,
+                    KeyPath = ChangePolicy.StartupApprovedRun,
+                    ValueName = adminValue,
+                },
+            },
+            Before = new ChangeValue { Exists = false },
+            After = new ChangeValue { Exists = true, Binary = StartupApprovalCodec.Create(false) },
+        });
+        set.Items.Add(new ChangeItem
+        {
+            Title = "user",
+            Kind = ChangeKind.StartupApproval,
+            Scope = ChangeScope.CurrentUser,
+            Target = new ChangeTarget
+            {
+                Kind = ChangeKind.StartupApproval,
+                Registry = new RegistryValueTarget
+                {
+                    Hive = HiveKind.CurrentUser,
+                    View = RegistryViewKind.Default,
+                    KeyPath = ChangePolicy.StartupApprovedRun,
+                    ValueName = userValue,
+                },
+            },
+            Before = new ChangeValue { Exists = false },
+            After = new ChangeValue { Exists = true, Binary = StartupApprovalCodec.Create(false) },
+        });
+
+        // helperPath 为空等价于 UAC 取消/助手未启动：admin 项失败，用户项不得执行。
+        var done = coordinator.Execute(set, helperPath: "");
+        Check.Equal(ChangeItemState.Failed, done.Items[0].State);
+        Check.Equal(ChangeItemState.Skipped, done.Items[1].State);
+        Check.Equal(ChangeSetStatus.Failed, done.Status);
+        Check.False(done.Items[0].Applied, "UAC 取消后管理员项不应标记为已生效");
+        Check.False(done.Items[1].Applied, "UAC 取消后用户项不应标记为已生效");
+
+        using var hkcu = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun);
+        var names = hkcu?.GetValueNames() ?? Array.Empty<string>();
+        Check.False(
+            names.Any(x => string.Equals(x, userValue, StringComparison.OrdinalIgnoreCase)),
+            "UAC 取消后用户范围项不应写入注册表");
+    }
+    finally
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ChangePolicy.StartupApprovedRun, writable: true);
+        key?.DeleteValue(userValue, throwOnMissingValue: false);
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
+}
+
+static void CoordinatorRecoveryTests()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-recover-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new ChangeSetStore(root);
+        var set = store.Create(new ChangeSet { Feature = "test" });
+        set.Items.Add(new ChangeItem
+        {
+            Title = "test",
+            Kind = ChangeKind.StartupApproval,
+            Scope = ChangeScope.CurrentUser,
+            Target = new ChangeTarget
+            {
+                Kind = ChangeKind.StartupApproval,
+                Registry = new RegistryValueTarget
+                {
+                    Hive = HiveKind.CurrentUser,
+                    View = RegistryViewKind.Default,
+                    KeyPath = ChangePolicy.StartupApprovedRun,
+                    ValueName = "RecoverTest",
+                },
+            },
+            After = new ChangeValue { Exists = true, Binary = StartupApprovalCodec.Create(false) },
+        });
+        set.Status = ChangeSetStatus.Running;
+        store.Save(set);
+
+        var result = new HelperResult
+        {
+            Success = true,
+            Items = new List<HelperItemResult>
+            {
+                new() { Id = set.Items[0].Id, State = ChangeItemState.Succeeded },
+            },
+        };
+        File.WriteAllText(
+            Path.Combine(store.BackupDirectory(set.Id), "job.json.result.json"),
+            ChangeJson.Serialize(result));
+
+        var coordinator = new ChangeSetCoordinator(store);
+        Check.Equal(1, coordinator.RecoverInterrupted());
+        var loaded = store.Load(set.Id)!;
+        Check.Equal(ChangeItemState.Succeeded, loaded.Items[0].State);
+        Check.Equal(ChangeSetStatus.Succeeded, loaded.Status);
+        Check.True(loaded.Items[0].Applied, "合并已成功的助手结果后应标记为已生效");
+    }
+    finally
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
+}
+
+static void CoordinatorRecoveryUndoTests()
+{
+    var root = Path.Combine(Path.GetTempPath(), "sdz-recover-undo-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new ChangeSetStore(root);
+        var set = store.Create(new ChangeSet { Feature = "test" });
+        set.Items.Add(new ChangeItem
+        {
+            Title = "test",
+            Kind = ChangeKind.StartupApproval,
+            Scope = ChangeScope.CurrentUser,
+            Target = new ChangeTarget
+            {
+                Kind = ChangeKind.StartupApproval,
+                Registry = new RegistryValueTarget
+                {
+                    Hive = HiveKind.CurrentUser,
+                    View = RegistryViewKind.Default,
+                    KeyPath = ChangePolicy.StartupApprovedRun,
+                    ValueName = "RecoverUndoTest",
+                },
+            },
+            After = new ChangeValue { Exists = true, Binary = StartupApprovalCodec.Create(false) },
+            // 模拟撤销前：该项已生效，撤销被中断。
+            State = ChangeItemState.Succeeded,
+            Applied = true,
+        });
+        set.Status = ChangeSetStatus.Running;
+        store.Save(set);
+
+        var result = new HelperResult
+        {
+            Undo = true,
+            Success = true,
+            Items = new List<HelperItemResult>
+            {
+                new() { Id = set.Items[0].Id, State = ChangeItemState.Succeeded },
+            },
+        };
+        File.WriteAllText(
+            Path.Combine(store.BackupDirectory(set.Id), "job.json.result.json"),
+            ChangeJson.Serialize(result));
+
+        var coordinator = new ChangeSetCoordinator(store);
+        Check.Equal(1, coordinator.RecoverInterrupted());
+        var loaded = store.Load(set.Id)!;
+        Check.False(loaded.Items[0].Applied, "撤销中断恢复后应清除已生效标记，不能再提供撤销");
+        Check.Equal(ChangeSetStatus.Undone, loaded.Status);
+    }
+    finally
+    {
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+    }
+}
+
+static void ChangeSetExportTests()
+{
+    var set = new ChangeSet { Feature = "test" };
+    set.Items.Add(new ChangeItem
+    {
+        Title = "Sample",
+        Summary = "cmd.exe /c exit",
+        Kind = ChangeKind.StartupApproval,
+        Scope = ChangeScope.CurrentUser,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.StartupApproval,
+            Registry = new RegistryValueTarget
+            {
+                Hive = HiveKind.CurrentUser,
+                View = RegistryViewKind.Default,
+                KeyPath = ChangePolicy.StartupApprovedRun,
+                ValueName = "Sample",
+            },
+        },
+        After = new ChangeValue { Exists = true, Binary = new byte[] { 3, 0, 0 } },
+        Risk = RiskLevel.Medium,
+        Evidence = new List<string> { "来源：注册表" },
+        UndoNote = "写回原值",
+    });
+    set.Items.Add(new ChangeItem
+    {
+        Title = "Task",
+        Summary = "schtasks /change /enable",
+        Kind = ChangeKind.ScheduledTaskState,
+        Scope = ChangeScope.AllUsers,
+        Target = new ChangeTarget
+        {
+            Kind = ChangeKind.ScheduledTaskState,
+            ScheduledTask = new ScheduledTaskTarget { TaskPath = @"\Test" },
+        },
+        Before = new ChangeValue { Exists = true, Integer = 0 },
+        After = new ChangeValue { Exists = true, Integer = 1 },
+        Risk = RiskLevel.High,
+        State = ChangeItemState.Succeeded,
+        Applied = true,
+    });
+
+    var md = ChangeSetExporter.ToMarkdown(set);
+    Check.True(md.Contains("Sample"));
+    Check.True(md.Contains("来源：注册表"));
+    Check.True(md.Contains("写回原值"));
+
+    // 集合状态面向普通用户，必须转中文，不能暴露枚举名。
+    set.Status = ChangeSetStatus.Succeeded;
+    md = ChangeSetExporter.ToMarkdown(set);
+    Check.True(md.Contains("状态：成功"), "Markdown 集合状态应为“成功”");
+    Check.False(md.Contains("Succeeded"), "Markdown 不应出现英文枚举 Succeeded");
+
+    // 报告面向普通用户，枚举必须转中文（0x03 首字节 = 禁用）。
+    Check.True(md.Contains("禁用启动项"), "Markdown 应含“禁用启动项”");
+    Check.True(md.Contains("当前用户"), "Markdown 应含“当前用户”");
+    Check.True(md.Contains("风险：中"), "Markdown 应含“风险：中”");
+    Check.True(md.Contains("执行结果：未执行"), "Markdown 应含“执行结果：未执行”");
+    Check.True(md.Contains("启用计划任务"), "Markdown 应含“启用计划任务”");
+    Check.True(md.Contains("全机"), "Markdown 应含“全机”");
+    Check.True(md.Contains("风险：需留意"), "Markdown 应含“风险：需留意”");
+    Check.True(md.Contains("执行结果：成功"), "Markdown 应含“执行结果：成功”");
+    Check.False(md.Contains("StartupApproval"), "Markdown 不应出现英文枚举 StartupApproval");
+    Check.False(md.Contains("ScheduledTaskState"), "Markdown 不应出现英文枚举 ScheduledTaskState");
+    Check.False(md.Contains("AllUsers"), "Markdown 不应出现英文枚举 AllUsers");
 }
 
 internal static class Check
