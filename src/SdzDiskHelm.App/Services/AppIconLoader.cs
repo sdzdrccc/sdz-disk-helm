@@ -85,6 +85,30 @@ public static class AppIconLoader
 
     private static ImageSource? LoadCore(string path)
     {
+        // Store 应用给的是包内的 PNG 图标，直接解码，别走 Shell 图标。
+        var extension = Path.GetExtension(path);
+        if (extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".ico", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.UriSource = new Uri(path);
+                bitmap.DecodePixelWidth = 32;
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                return bitmap;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
         var info = new ShFileInfo();
         var result = SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf<ShFileInfo>(), ShgfiIcon);
         if (result == IntPtr.Zero || info.hIcon == IntPtr.Zero)

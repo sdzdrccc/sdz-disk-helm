@@ -100,12 +100,14 @@ public sealed class StoreAppReader
                 continue;
             }
 
-            var display = ReadDisplayName(package.InstallLocation);
-            if (display is null)
+            var manifest = ReadManifest(package.InstallLocation);
+            if (manifest is null)
             {
                 // 清单里没有可显示的入口（AppListEntry=none），不是用户能打开的应用。
                 continue;
             }
+
+            var display = manifest.Display;
 
             // 厂商包（Armoury Crate、AURA Creator、NVIDIA 控制面板）发布者字段常为空，用包名与显示名一起判。
             var vendorTarget = haystack + " " + display;
@@ -135,6 +137,7 @@ public sealed class StoreAppReader
                 Version = package.Version ?? "",
                 Publisher = package.PublisherDisplayName ?? "",
                 InstallLocation = package.InstallLocation ?? "",
+                IconPath = manifest.Logo,
                 SizeBytes = 0,
                 IsAllUsers = isMicrosoft,
                 // 只有微软自带才谈得上“多余”；用户从商店装的不标。
@@ -153,10 +156,12 @@ public sealed class StoreAppReader
         PropertyNameCaseInsensitive = true,
     };
 
+    private sealed record ManifestInfo(string Display, string Logo);
+
     /// <summary>
-    /// 返回 null 表示这个包没有开始菜单入口；返回空串表示有入口但清单里是资源引用，交给包名兜底。
+    /// 返回 null 表示这个包没有开始菜单入口。Display 为空串表示是资源引用，交给包名兜底。
     /// </summary>
-    private static string? ReadDisplayName(string? installLocation)
+    private static ManifestInfo? ReadManifest(string? installLocation)
     {
         if (string.IsNullOrWhiteSpace(installLocation))
         {
@@ -201,12 +206,55 @@ public sealed class StoreAppReader
             }
 
             var display = visual.Attribute("DisplayName")?.Value?.Trim() ?? "";
-            return display.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase) ? "" : display;
+            if (display.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+            {
+                display = "";
+            }
+
+            var logo = ResolveLogo(installLocation, visual.Attribute("Square44x44Logo")?.Value);
+            return new ManifestInfo(display, logo);
         }
         catch (Exception)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// 把清单里的 Square44x44Logo 解析成真实文件。清单写的是基名，
+    /// 实际文件常带 scale-100 / targetsize-44 这类变体后缀，找不到基名就按前缀搜一个。
+    /// </summary>
+    private static string ResolveLogo(string installLocation, string? logoAttribute)
+    {
+        if (string.IsNullOrWhiteSpace(logoAttribute))
+        {
+            return "";
+        }
+
+        var direct = Path.Combine(installLocation, logoAttribute.Replace('/', '\\'));
+        if (File.Exists(direct))
+        {
+            return direct;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(direct);
+            var stem = Path.GetFileNameWithoutExtension(direct);
+            if (directory is not null && Directory.Exists(directory) && stem.Length > 0)
+            {
+                return Directory.EnumerateFiles(directory, stem + "*")
+                    .Where(file => file.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(file => file.Length)
+                    .FirstOrDefault() ?? "";
+            }
+        }
+        catch (Exception)
+        {
+            // WindowsApps 目录可能无读取权限，退回占位图标。
+        }
+
+        return "";
     }
 
     /// <summary>Microsoft.WindowsCalculator → Windows Calculator；Windows.Photos → Windows Photos。</summary>
