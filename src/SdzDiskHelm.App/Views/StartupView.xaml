@@ -99,52 +99,86 @@
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate>
-                            <Grid Margin="4,5">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="28" />
-                                    <ColumnDefinition Width="34" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="56" />
-                                </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <Grid Margin="4,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="32" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="30" />
+                                        <ColumnDefinition Width="56" />
+                                    </Grid.ColumnDefinitions>
 
-                                <CheckBox Grid.Column="0" Style="{StaticResource CheckCell}"
-                                          IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanToggle}" />
+                                    <CheckBox Grid.Column="0" Style="{StaticResource CheckCell}"
+                                              IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanToggle}" />
 
-                                <Border Grid.Column="1" Width="26" Height="26" CornerRadius="7"
-                                        Background="{Binding BadgeBackground}" VerticalAlignment="Center"
-                                        HorizontalAlignment="Left">
-                                    <TextBlock Text="{Binding BadgeText}" FontSize="12" FontWeight="SemiBold"
-                                               Foreground="{Binding BadgeForeground}"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <Grid Grid.Column="1" Width="26" Height="26" VerticalAlignment="Center"
+                                          HorizontalAlignment="Left">
+                                        <Image Source="{Binding Icon}" Width="24" Height="24"
+                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                               Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}}" />
+                                        <Border CornerRadius="7" Background="{Binding BadgeBackground}"
+                                                Visibility="{Binding HasIcon, Converter={StaticResource InvBoolToVis}}">
+                                            <TextBlock Text="{Binding BadgeText}" FontSize="12" FontWeight="SemiBold"
+                                                       Foreground="{Binding BadgeForeground}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,10,0">
+                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Command}" Foreground="{StaticResource TextFaint}"
+                                                   FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    </StackPanel>
+
+                                    <Border Grid.Column="3" Style="{StaticResource Chip}" VerticalAlignment="Center"
+                                            Margin="0,0,8,0">
+                                        <TextBlock Text="{Binding SourceText}" FontSize="11"
+                                                   Foreground="{StaticResource TextSub}" />
+                                    </Border>
+
+                                    <TextBlock Grid.Column="4" Text="{Binding RiskText}" FontSize="11"
+                                               Foreground="{StaticResource Warn}" VerticalAlignment="Center"
+                                               Margin="0,0,8,0"
+                                               Visibility="{Binding ShowRisk, Converter={StaticResource BoolToVis}}" />
+
+                                    <ToggleButton Grid.Column="5" Style="{StaticResource ChevronToggle}"
+                                                  IsChecked="{Binding IsExpanded}" VerticalAlignment="Center"
+                                                  ToolTip="展开详情" />
+
+                                    <CheckBox Grid.Column="6" Style="{StaticResource FluentSwitch}"
+                                              VerticalAlignment="Center" HorizontalAlignment="Right"
+                                              IsChecked="{Binding IsEnabledNow, Mode=OneWay}"
+                                              IsEnabled="{Binding CanToggle}"
+                                              Command="{Binding DataContext.ToggleOneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              CommandParameter="{Binding}" />
+                                </Grid>
+
+                                <Border Background="#FAFBFD" BorderBrush="{StaticResource CardBorder}"
+                                        BorderThickness="0,1,0,0" Margin="34,0,10,6" Padding="12,8"
+                                        Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
+                                    <ItemsControl ItemsSource="{Binding DetailRows}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,3">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="88" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Label}" FontSize="11.5"
+                                                               Foreground="{StaticResource TextFaint}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="11.5"
+                                                               Foreground="{StaticResource TextMain}"
+                                                               TextWrapping="Wrap" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </Border>
-
-                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,10,0">
-                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Command}" Foreground="{StaticResource TextFaint}"
-                                               FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                                </StackPanel>
-
-                                <Border Grid.Column="3" Style="{StaticResource Chip}" VerticalAlignment="Center"
-                                        Margin="0,0,8,0">
-                                    <TextBlock Text="{Binding SourceText}" FontSize="11"
-                                               Foreground="{StaticResource TextSub}" />
-                                </Border>
-
-                                <TextBlock Grid.Column="4" Text="{Binding RiskText}" FontSize="11"
-                                           Foreground="{StaticResource Warn}" VerticalAlignment="Center"
-                                           Margin="0,0,8,0"
-                                           Visibility="{Binding ShowRisk, Converter={StaticResource BoolToVis}}" />
-
-                                <CheckBox Grid.Column="5" Style="{StaticResource FluentSwitch}"
-                                          VerticalAlignment="Center" HorizontalAlignment="Right"
-                                          IsChecked="{Binding IsEnabledNow, Mode=OneWay}"
-                                          IsEnabled="{Binding CanToggle}"
-                                          Command="{Binding DataContext.ToggleOneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                          CommandParameter="{Binding}" />
-                            </Grid>
+                            </StackPanel>
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>

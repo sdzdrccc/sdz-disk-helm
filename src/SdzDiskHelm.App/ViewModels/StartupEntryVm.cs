@@ -1,3 +1,5 @@
+using System.Windows.Media;
+using SdzDiskHelm.App.Services;
 using SdzDiskHelm.Core.Changes;
 using SdzDiskHelm.Core.Model;
 
@@ -8,12 +10,30 @@ public sealed class StartupEntryVm : ObservableObject
     private readonly Action? _selectionChanged;
     private bool _isSelected;
     private bool _isEnabledNow;
+    private bool _isExpanded;
 
     public StartupEntryVm(StartupEntry entry, Action? selectionChanged = null)
     {
         Entry = entry;
         _selectionChanged = selectionChanged;
         _isEnabledNow = entry.IsEnabled;
+        Icon = AppIconLoader.Load(entry.ExecutablePath);
+        VersionText = AppIconLoader.ReadVersion(entry.ExecutablePath);
+        DetailRows = BuildDetailRows();
+    }
+
+    /// <summary>与资源管理器一致的 32×32 文件图标；取不到时为 null，界面退回来源徽标。</summary>
+    public ImageSource? Icon { get; }
+
+    public bool HasIcon => Icon is not null;
+    public string VersionText { get; }
+    public IReadOnlyList<DetailRow> DetailRows { get; }
+
+    /// <summary>行内详情是否展开。</summary>
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set => Set(ref _isExpanded, value);
     }
 
     public StartupEntry Entry { get; }
@@ -147,4 +167,18 @@ public sealed class StartupEntryVm : ObservableObject
     }
 
     public bool CanToggle => Entry.CanToggle;
+
+    private IReadOnlyList<DetailRow> BuildDetailRows() => new List<DetailRow>
+    {
+        new("版本", VersionText.Length > 0 ? VersionText : "未读取到"),
+        new("启动类型", $"{SourceText} · {ScopeText}"),
+        new("启动配置", SourceDetail),
+        new("启动命令", Command),
+        new("数字签名", SignatureText),
+        new("发布者", PublisherText),
+        new("状态", StateText),
+    };
 }
+
+/// <summary>行内详情的一行：字段名与值。</summary>
+public sealed record DetailRow(string Label, string Value);
