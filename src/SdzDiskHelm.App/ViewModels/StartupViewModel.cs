@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Data;
 using SdzDiskHelm.Core.Changes;
 using SdzDiskHelm.Core.Model;
 using SdzDiskHelm.Windows.Changes;
@@ -23,6 +25,7 @@ public sealed class StartupViewModel : ObservableObject
     private StartupEntryVm? _selected;
     private string _searchText = "";
     private bool _showSystemItems = true;
+    private bool _groupByAdvice;
 
     public StartupViewModel()
     {
@@ -37,9 +40,25 @@ public sealed class StartupViewModel : ObservableObject
             }
         });
         ToggleOneCommand = new AsyncRelayCommand<StartupEntryVm>(ToggleOneAsync, _ => !IsBusy);
+        EntriesView = CollectionViewSource.GetDefaultView(VisibleEntries);
     }
 
     public ObservableCollection<StartupEntryVm> VisibleEntries { get; } = new();
+
+    /// <summary>列表视图；开启「按建议分组」后按 建议保留 / 可以关闭 分组。</summary>
+    public ICollectionView EntriesView { get; }
+
+    public bool GroupByAdvice
+    {
+        get => _groupByAdvice;
+        set
+        {
+            if (Set(ref _groupByAdvice, value))
+            {
+                ApplyGrouping();
+            }
+        }
+    }
 
     public AsyncRelayCommand ScanCommand { get; }
     public RelayCommand OpenLocationCommand { get; }
@@ -223,6 +242,16 @@ public sealed class StartupViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(EmptyText));
         NotifyCounts();
+    }
+
+    private void ApplyGrouping()
+    {
+        EntriesView.GroupDescriptions.Clear();
+        if (_groupByAdvice)
+        {
+            EntriesView.GroupDescriptions.Add(
+                new PropertyGroupDescription(nameof(StartupEntryVm.AdviceGroup)));
+        }
     }
 
     private void NotifyCounts()

@@ -17,8 +17,53 @@ public sealed class StartupEntryVm : ObservableObject
         Icon = AppIconLoader.Load(entry.ExecutablePath);
         VersionText = AppIconLoader.ReadVersion(entry.ExecutablePath);
         FileDescriptionText = AppIconLoader.ReadDescription(entry.ExecutablePath);
+        Advice = EvaluateAdvice(entry);
         DetailRows = BuildDetailRows();
     }
+
+    /// <summary>关掉是否安全：系统组件与硬件必需项建议保留，其余只影响软件自启。</summary>
+    public StartupAdvice Advice { get; }
+
+    public string AdviceText => Advice == StartupAdvice.Keep ? "保留" : "可关";
+
+    public string AdviceBrush => Advice == StartupAdvice.Keep ? "#0E9F6E" : "#98A2B3";
+
+    /// <summary>分组名，按建议分组时作为组头。</summary>
+    public string AdviceGroup => Advice == StartupAdvice.Keep ? "建议保留" : "可以关闭";
+
+    /// <summary>
+    /// 判定规则只有两条，都可解释：
+    /// 1) 程序位于 Windows 目录 = 系统组件（只看路径，避免把 OneDrive 这类微软应用也算进来）；
+    /// 2) 名称/命令/发布者命中硬件与外设关键词（风扇、音频、显卡容器、华硕 ATK、反作弊）。
+    /// 其余一律算“可关”——它只影响某个软件自己要不要开机启动。
+    /// </summary>
+    private static StartupAdvice EvaluateAdvice(StartupEntry entry)
+    {
+        var publisher = entry.Publisher ?? "";
+        var path = entry.ExecutablePath ?? "";
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (windows.Length > 0
+            && path.StartsWith(windows.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return StartupAdvice.Keep;
+        }
+
+        var text = entry.Name + " " + entry.Command + " " + publisher;
+        foreach (var hint in KeepHints)
+        {
+            if (text.Contains(hint, StringComparison.OrdinalIgnoreCase))
+            {
+                return StartupAdvice.Keep;
+            }
+        }
+
+        return StartupAdvice.Optional;
+    }
+
+    private static readonly string[] KeepHints =
+    {
+        "Fan", "Audio", "音频", "Container", "Com Service", "ATK", "Vanguard",
+    };
 
     /// <summary>与资源管理器一致的 32×32 文件图标；取不到时为 null，界面退回来源徽标。</summary>
     public ImageSource? Icon { get; }
@@ -195,3 +240,10 @@ public sealed class StartupEntryVm : ObservableObject
 
 /// <summary>行内详情的一行：字段名与值。</summary>
 public sealed record DetailRow(string Label, string Value);
+
+/// <summary>关掉是否安全：Keep 建议保留，Optional 可以关闭。</summary>
+public enum StartupAdvice
+{
+    Keep,
+    Optional,
+}
