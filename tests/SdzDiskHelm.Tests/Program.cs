@@ -54,6 +54,7 @@ var tests = new List<(string Name, Action Body)>
     ("文件信任：未签名文件与系统签名文件", FileTrustReaderTests),
     ("启动项扫描：临时 Run 项可读出且状态正确", StartupScannerReadsTemporaryRunEntry),
     ("启动项扫描：计划任务与服务只读列表", TaskAndServiceScanTests),
+    ("启动项扫描：注册表 Run 同命令去重", StartupDedupTests),
     ("助手协议：作业与结果往返", HelperProtocolTests),
     ("执行编排：用户范围应用与撤销", CoordinatorUserScopeTests),
     ("执行编排：UAC 取消零改动", CoordinatorUacCancelLeavesNoChanges),
@@ -1906,6 +1907,20 @@ static void TaskAndServiceScanTests()
     {
         Console.WriteLine("  [WARN] 本机没有第三方自动启动服务");
     }
+}
+
+static void StartupDedupTests()
+{
+    var result = new StartupScanner(new FileTrustReader()).Scan();
+    var duplicates = result.Entries
+        .Where(x => x.Source is StartupSource.RegistryRun or StartupSource.RegistryRunOnce)
+        .GroupBy(x => x.Scope + "|" + x.Source + "|" + x.Command.Trim())
+        .Where(g => g.Count() > 1)
+        .Select(g => g.Key)
+        .ToList();
+
+    Check.True(duplicates.Count == 0, "注册表 Run 不应出现同命令重复：" + string.Join("; ", duplicates));
+    Check.True(result.Entries.All(x => x.Name == x.Name.Trim()), "名称不应带首尾空格");
 }
 
 static void HelperProtocolTests()

@@ -39,7 +39,34 @@ public sealed class StartupScanner
 
         result.Entries.AddRange(new TaskStartupReader(_trust).Read(result.Warnings));
         result.Entries.AddRange(new ServiceStartupReader().Read());
+        DeduplicateRunEntries(result);
         return result;
+    }
+
+    /// <summary>
+    /// 同一 Run 键里常出现 “ctfmon” 与 “ctfmon.exe” 指向同一条命令的重复注册（安装器重复写入）。
+    /// 只合并「同范围 + 同来源 + 同命令」的注册表项；计划任务与服务不合并，避免把不同任务并成一条。
+    /// </summary>
+    private static void DeduplicateRunEntries(StartupScanResult result)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unique = new List<StartupEntry>(result.Entries.Count);
+        foreach (var entry in result.Entries)
+        {
+            if (entry.Source is StartupSource.RegistryRun or StartupSource.RegistryRunOnce)
+            {
+                var key = entry.Scope + "|" + entry.Source + "|" + entry.Command.Trim();
+                if (!seen.Add(key))
+                {
+                    continue;
+                }
+            }
+
+            unique.Add(entry);
+        }
+
+        result.Entries.Clear();
+        result.Entries.AddRange(unique);
     }
 
     private void ReadRunKey(
@@ -133,7 +160,7 @@ public sealed class StartupScanner
                 result.Entries.Add(new StartupEntry
                 {
                     Id = $"reg:{hive}:{view}:{name}",
-                    Name = name,
+                    Name = name.Trim(),
                     Command = command,
                     Source = runOnce ? StartupSource.RegistryRunOnce : StartupSource.RegistryRun,
                     Scope = scope,
