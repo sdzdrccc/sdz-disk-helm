@@ -22,7 +22,8 @@ public sealed class AppManagerViewModel : ObservableObject
     private string _searchText = "";
     private string _statusText = "尚未读取";
     private AppEntryVm? _selected;
-    private DriveFilterVm? _selectedDrive;
+    private FilterChipVm? _selectedDrive;
+    private FilterChipVm? _selectedOrigin;
 
     public AppManagerViewModel()
     {
@@ -30,9 +31,16 @@ public sealed class AppManagerViewModel : ObservableObject
         OpenLocationCommand = new RelayCommand(p => OpenLocation(p as AppEntryVm));
         SelectDriveCommand = new RelayCommand(p =>
         {
-            if (p is DriveFilterVm drive)
+            if (p is FilterChipVm drive)
             {
                 SelectedDrive = drive;
+            }
+        });
+        SelectOriginCommand = new RelayCommand(p =>
+        {
+            if (p is FilterChipVm origin)
+            {
+                SelectedOrigin = origin;
             }
         });
     }
@@ -40,13 +48,34 @@ public sealed class AppManagerViewModel : ObservableObject
     public ObservableCollection<AppEntryVm> VisibleEntries { get; } = new();
 
     /// <summary>盘符筛选：全部 / C: / D: / 未记录。</summary>
-    public ObservableCollection<DriveFilterVm> Drives { get; } = new();
+    public ObservableCollection<FilterChipVm> Drives { get; } = new();
+
+    /// <summary>来源筛选：全部 / 预装 / 用户安装。</summary>
+    public ObservableCollection<FilterChipVm> Origins { get; } = new();
 
     public AsyncRelayCommand ScanCommand { get; }
     public RelayCommand OpenLocationCommand { get; }
     public RelayCommand SelectDriveCommand { get; }
+    public RelayCommand SelectOriginCommand { get; }
 
-    public DriveFilterVm? SelectedDrive
+    public FilterChipVm? SelectedOrigin
+    {
+        get => _selectedOrigin;
+        set
+        {
+            if (Set(ref _selectedOrigin, value))
+            {
+                foreach (var origin in Origins)
+                {
+                    origin.IsSelected = ReferenceEquals(origin, value);
+                }
+
+                ApplyFilter();
+            }
+        }
+    }
+
+    public FilterChipVm? SelectedDrive
     {
         get => _selectedDrive;
         set
@@ -153,7 +182,7 @@ public sealed class AppManagerViewModel : ObservableObject
             }
 
             _loaded = true;
-            RebuildDrives();
+            RebuildFilters();
             ApplyFilter();
             StatusText = warnings.Count > 0 ? $"读取警告 {warnings.Count} 条" : "";
         }
@@ -167,19 +196,25 @@ public sealed class AppManagerViewModel : ObservableObject
         }
     }
 
-    private void RebuildDrives()
+    private void RebuildFilters()
     {
+        Origins.Clear();
+        Origins.Add(new FilterChipVm("全部", "", _all.Count));
+        Origins.Add(new FilterChipVm("预装", "pre", _all.Count(x => x.IsPreinstalled)));
+        Origins.Add(new FilterChipVm("用户安装", "user", _all.Count(x => !x.IsPreinstalled)));
+        SelectedOrigin = Origins[0];
+
         Drives.Clear();
-        Drives.Add(new DriveFilterVm("全部", "", _all.Count));
+        Drives.Add(new FilterChipVm("全部", "", _all.Count));
         foreach (var group in _all.GroupBy(x => x.DriveKey).Where(g => g.Key != "?").OrderBy(g => g.Key))
         {
-            Drives.Add(new DriveFilterVm(group.Key, group.Key, group.Count()));
+            Drives.Add(new FilterChipVm(group.Key, group.Key, group.Count()));
         }
 
         var unknown = _all.Count(x => x.DriveKey == "?");
         if (unknown > 0)
         {
-            Drives.Add(new DriveFilterVm("未记录", "?", unknown));
+            Drives.Add(new FilterChipVm("未记录", "?", unknown));
         }
 
         SelectedDrive = Drives[0];
@@ -190,9 +225,20 @@ public sealed class AppManagerViewModel : ObservableObject
         VisibleEntries.Clear();
         var keyword = _searchText.Trim();
         var drive = _selectedDrive?.Key ?? "";
+        var origin = _selectedOrigin?.Key ?? "";
         foreach (var vm in _all)
         {
             if (drive.Length > 0 && vm.DriveKey != drive)
+            {
+                continue;
+            }
+
+            if (origin == "pre" && !vm.IsPreinstalled)
+            {
+                continue;
+            }
+
+            if (origin == "user" && vm.IsPreinstalled)
             {
                 continue;
             }
@@ -277,7 +323,20 @@ public sealed class AppEntryVm : ObservableObject
 
     public string SizeText => App.SizeText;
 
-    /// <summary>安装位置所在盘符，如 “C:”；没有记录安装目录时为 “?”。</summary>
+    /// <summary>
+    /// 是否随机器预装：发布者命中整机/主板厂商。这不是安全判定，
+    /// 只用于区分“买来就有”和“自己装的”，判定不出来的一律算用户安装。
+    /// </summary>
+    public bool IsPreinstalled =>
+        PreinstalledHints.Any(hint => App.Publisher.Contains(hint, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] PreinstalledHints =
+    {
+        "ASUS", "ASUSTeK", "ROG", "Acer", "Lenovo", "Hewlett", "HP Inc", "Dell",
+        "Micro-Star", "MSI", "GIGABYTE", "vivo", "Huawei", "Xiaomi", "Samsung",
+        "Toshiba", "Razer", "Alienware", "Realtek",
+    };
+
     public string DriveKey
     {
         get
@@ -324,12 +383,12 @@ public sealed class AppEntryVm : ObservableObject
     }
 }
 
-/// <summary>应用管理页的盘符筛选项。</summary>
-public sealed class DriveFilterVm : ObservableObject
+/// <summary>应用管理页的筛选片（盘符或来源共用）。</summary>
+public sealed class FilterChipVm : ObservableObject
 {
     private bool _isSelected;
 
-    public DriveFilterVm(string label, string key, int count)
+    public FilterChipVm(string label, string key, int count)
     {
         Label = label;
         Key = key;
