@@ -29,9 +29,24 @@
         </Grid>
 
         <Grid Grid.Row="1" Margin="0,0,0,10">
-            <TextBlock Text="按占用空间从大到小排列；点行展开看安装位置与卸载命令。"
-                       FontSize="11.5" Foreground="{StaticResource TextFaint}" VerticalAlignment="Center" />
-            <TextBox Style="{StaticResource SearchBox}" Width="220" HorizontalAlignment="Right"
+            <ItemsControl ItemsSource="{Binding Drives}" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <RadioButton Content="{Binding Display}" Style="{StaticResource FilterChip}"
+                                     GroupName="DriveFilter"
+                                     IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                     Command="{Binding DataContext.SelectDriveCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                     CommandParameter="{Binding}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBox Style="{StaticResource SearchBox}" Width="200" HorizontalAlignment="Right"
                      Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
         </Grid>
 

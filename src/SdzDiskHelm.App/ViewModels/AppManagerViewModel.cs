@@ -22,17 +22,46 @@ public sealed class AppManagerViewModel : ObservableObject
     private string _searchText = "";
     private string _statusText = "尚未读取";
     private AppEntryVm? _selected;
+    private DriveFilterVm? _selectedDrive;
 
     public AppManagerViewModel()
     {
         ScanCommand = new AsyncRelayCommand(ScanAsync, () => !IsBusy);
         OpenLocationCommand = new RelayCommand(p => OpenLocation(p as AppEntryVm));
+        SelectDriveCommand = new RelayCommand(p =>
+        {
+            if (p is DriveFilterVm drive)
+            {
+                SelectedDrive = drive;
+            }
+        });
     }
 
     public ObservableCollection<AppEntryVm> VisibleEntries { get; } = new();
 
+    /// <summary>盘符筛选：全部 / C: / D: / 未记录。</summary>
+    public ObservableCollection<DriveFilterVm> Drives { get; } = new();
+
     public AsyncRelayCommand ScanCommand { get; }
     public RelayCommand OpenLocationCommand { get; }
+    public RelayCommand SelectDriveCommand { get; }
+
+    public DriveFilterVm? SelectedDrive
+    {
+        get => _selectedDrive;
+        set
+        {
+            if (Set(ref _selectedDrive, value))
+            {
+                foreach (var drive in Drives)
+                {
+                    drive.IsSelected = ReferenceEquals(drive, value);
+                }
+
+                ApplyFilter();
+            }
+        }
+    }
 
     public bool IsBusy
     {
@@ -124,6 +153,7 @@ public sealed class AppManagerViewModel : ObservableObject
             }
 
             _loaded = true;
+            RebuildDrives();
             ApplyFilter();
             StatusText = warnings.Count > 0 ? $"读取警告 {warnings.Count} 条" : "";
         }
@@ -137,12 +167,36 @@ public sealed class AppManagerViewModel : ObservableObject
         }
     }
 
+    private void RebuildDrives()
+    {
+        Drives.Clear();
+        Drives.Add(new DriveFilterVm("全部", "", _all.Count));
+        foreach (var group in _all.GroupBy(x => x.DriveKey).Where(g => g.Key != "?").OrderBy(g => g.Key))
+        {
+            Drives.Add(new DriveFilterVm(group.Key, group.Key, group.Count()));
+        }
+
+        var unknown = _all.Count(x => x.DriveKey == "?");
+        if (unknown > 0)
+        {
+            Drives.Add(new DriveFilterVm("未记录", "?", unknown));
+        }
+
+        SelectedDrive = Drives[0];
+    }
+
     private void ApplyFilter()
     {
         VisibleEntries.Clear();
         var keyword = _searchText.Trim();
+        var drive = _selectedDrive?.Key ?? "";
         foreach (var vm in _all)
         {
+            if (drive.Length > 0 && vm.DriveKey != drive)
+            {
+                continue;
+            }
+
             if (keyword.Length > 0 && !vm.Matches(keyword))
             {
                 continue;
@@ -222,6 +276,19 @@ public sealed class AppEntryVm : ObservableObject
     public bool HasSubtitle => Subtitle.Length > 0;
 
     public string SizeText => App.SizeText;
+
+    /// <summary>安装位置所在盘符，如 “C:”；没有记录安装目录时为 “?”。</summary>
+    public string DriveKey
+    {
+        get
+        {
+            var location = App.InstallLocation;
+            return location.Length >= 2 && location[1] == ':' && char.IsLetter(location[0])
+                ? char.ToUpperInvariant(location[0]) + ":"
+                : "?";
+        }
+    }
+
     public bool IsExpanded
     {
         get => _isExpanded;
@@ -255,4 +322,29 @@ public sealed class AppEntryVm : ObservableObject
 
         return rows;
     }
+}
+
+/// <summary>应用管理页的盘符筛选项。</summary>
+public sealed class DriveFilterVm : ObservableObject
+{
+    private bool _isSelected;
+
+    public DriveFilterVm(string label, string key, int count)
+    {
+        Label = label;
+        Key = key;
+        Count = count;
+    }
+
+    public string Label { get; }
+    public string Key { get; }
+    public int Count { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => Set(ref _isSelected, value);
+    }
+
+    public string Display => Count > 0 ? $"{Label} {Count}" : Label;
 }
